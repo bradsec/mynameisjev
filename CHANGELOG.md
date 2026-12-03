@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.3.40
 
 - A shared file that briefly refuses a read (Windows, often antivirus) no
   longer counts as empty. Session effort, prompt-cache and state updates
