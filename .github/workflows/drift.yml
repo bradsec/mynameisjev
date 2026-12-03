@@ -45,3 +45,13 @@ jobs:
           else
             gh issue create --title "Model or tooling drift detected" --label drift --body-file drift.md
           fi
+
+      - name: Close drift issue once the baseline is current
+        if: steps.drift.outputs.drift == 'false'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          issue=$(gh issue list --label drift --state open --json number --jq '.[0].number')
+          if [ -n "$issue" ]; then
+            gh issue close "$issue" --comment "No drift against scripts/drift-baseline.json; closing."
+          fi
