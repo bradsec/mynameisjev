@@ -129,6 +129,47 @@ test('a rename that stays busy preserves the old file', (t) => {
   assert.deepStrictEqual(fs.readdirSync(st.dataDir).filter((f) => f.endsWith('.tmp')), []);
 });
 
+test('a failed effort read keeps the other session', (t) => {
+  const file = st.dataFile('session-effort.json');
+  const before = JSON.stringify({ other: { level: 'low', at: Date.now() } });
+  fs.writeFileSync(file, before);
+  const real = fs.readFileSync;
+  t.mock.method(fs, 'readFileSync', (name, ...args) => {
+    if (name === file) { const e = new Error('busy'); e.code = 'EPERM'; throw e; }
+    return real(name, ...args);
+  });
+  st.shareEffort('mine', 'high');
+  assert.strictEqual(real(file, 'utf8'), before);
+});
+
+test('a busy effort read is retried before updating both sessions', (t) => {
+  const file = st.dataFile('session-effort.json');
+  fs.writeFileSync(file, JSON.stringify({ other: { level: 'low', at: Date.now() } }));
+  const real = fs.readFileSync;
+  let reads = 0;
+  t.mock.method(fs, 'readFileSync', (name, ...args) => {
+    if (name === file && ++reads < 3) { const e = new Error('busy'); e.code = 'EBUSY'; throw e; }
+    return real(name, ...args);
+  });
+  st.shareEffort('mine', 'high');
+  assert.strictEqual(reads, 3);
+  assert.deepStrictEqual(Object.keys(JSON.parse(real(file, 'utf8'))).sort(), ['mine', 'other']);
+});
+
+test('a failed merge read does not overwrite state', (t) => {
+  st.writeState({ enabled: true });
+  const state = st.readState();
+  state.enabled = false;
+  const before = fs.readFileSync(statePath, 'utf8');
+  const real = fs.readFileSync;
+  t.mock.method(fs, 'readFileSync', (name, ...args) => {
+    if (name === statePath) { const e = new Error('busy'); e.code = 'EPERM'; throw e; }
+    return real(name, ...args);
+  });
+  assert.strictEqual(st.writeState(state), false);
+  assert.strictEqual(real(statePath, 'utf8'), before);
+});
+
 test('concurrent effort updates keep both sessions', async () => {
   const script = `require(${JSON.stringify(require.resolve('../plugin/scripts/jev-state'))}).shareEffort(process.argv[1], 'high')`;
   const run = (session) => new Promise((resolve, reject) => execFile(process.execPath, ['-e', script, session],
@@ -139,19 +180,55 @@ test('concurrent effort updates keep both sessions', async () => {
   assert.equal(all['effort-b'].level, 'high');
 });
 
+// Windows CI: opening a lock file that another process is deleting failed
+// with EPERM in 6 of 60 runs, and the waiter dropped its write.
+test('on Windows, a lock that is being deleted counts as busy, not as an error', (t) => {
+  const platform = Object.getOwnPropertyDescriptor(process, 'platform');
+  Object.defineProperty(process, 'platform', { value: 'win32' });
+  t.after(() => Object.defineProperty(process, 'platform', platform));
+  const lock = path.join(st.dataDir, 'deleting.lock');
+  const realOpen = fs.openSync;
+  let refusals = 2;
+  t.mock.method(fs, 'openSync', (...args) => {
+    if (args[0] === lock && refusals-- > 0) { const e = new Error('deleting'); e.code = 'EPERM'; throw e; }
+    return realOpen(...args);
+  });
+  assert.deepStrictEqual(st.withLock(lock, 1000, () => 'ran'), { ok: true, value: 'ran' });
+});
+
+test('elsewhere, EPERM on a lock is still an error', (t) => {
+  const platform = Object.getOwnPropertyDescriptor(process, 'platform');
+  Object.defineProperty(process, 'platform', { value: 'linux' });
+  t.after(() => Object.defineProperty(process, 'platform', platform));
+  const lock = path.join(st.dataDir, 'denied.lock');
+  t.mock.method(fs, 'openSync', () => { const e = new Error('denied'); e.code = 'EPERM'; throw e; });
+  assert.throws(() => st.withLock(lock, 1000, () => 'ran'), /denied/);
+});
+
 // Windows CI held the effort lock for up to 207 ms, past the old 200 ms wait,
-// and the waiting session's write was lost.
+// and the waiting session's write was lost. The holder releases through
+// withLock, as real holders do.
 test('an effort update waits out a slow lock holder', async () => {
-  const lock = st.dataFile('session-effort.lock');
-  fs.writeFileSync(lock, '');
-  const script = `require(${JSON.stringify(require.resolve('../plugin/scripts/jev-state'))}).shareEffort('effort-slow', 'high')`;
-  const child = new Promise((resolve, reject) => execFile(process.execPath, ['-e', script],
+  const state = JSON.stringify(require.resolve('../plugin/scripts/jev-state'));
+  const held = path.join(claudeDir, 'holder-has-lock');
+  const holder = `const st = require(${state});
+st.withLock(st.dataFile('session-effort.lock'), 1000, () => {
+  require('fs').writeFileSync(${JSON.stringify(held)}, '');
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 600);
+});`;
+  const run = (script) => new Promise((resolve, reject) => execFile(process.execPath, ['-e', script],
     { env: { ...process.env, CLAUDE_CONFIG_DIR: claudeDir } }, (error) => error ? reject(error) : resolve()));
-  await new Promise((resolve) => setTimeout(resolve, 600));
-  fs.unlinkSync(lock);
-  await child;
+  const holding = run(holder);
+  while (!fs.existsSync(held)) await new Promise((resolve) => setTimeout(resolve, 10));
+  await Promise.all([holding, run(`require(${state}).shareEffort('effort-slow', 'high')`)]);
   const all = JSON.parse(fs.readFileSync(st.dataFile('session-effort.json'), 'utf8'));
   assert.equal(all['effort-slow']?.level, 'high');
+});
+
+test('a released lock leaves no files behind', () => {
+  const lock = path.join(st.dataDir, 'tidy.lock');
+  assert.deepStrictEqual(st.withLock(lock, 100, () => 'ran'), { ok: true, value: 'ran' });
+  assert.deepStrictEqual(fs.readdirSync(st.dataDir).filter((f) => f.startsWith('tidy.lock')), []);
 });
 
 test('concurrent prompt-cache updates keep both sessions', async () => {

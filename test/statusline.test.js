@@ -103,6 +103,22 @@ test('shares each session\'s prompt cache expiry for the cold-cache guard', () =
   assert.strictEqual(saved.recache, null);
 });
 
+test('a failed prompt-cache read keeps the other session', () => {
+  const file = path.join(claudeDir, 'mynameisjev', 'prompt-cache.json');
+  const before = JSON.stringify({ other: { expires_at: 2000000000, ttl: '1h', recache: 120000, at: Date.now() } });
+  fs.writeFileSync(file, before);
+  const code = `const fs = require('fs');
+const real = fs.readFileSync;
+fs.readFileSync = function (name, ...args) {
+  if (name === ${JSON.stringify(file)}) { const e = new Error('busy'); e.code = 'EPERM'; throw e; }
+  return real.call(this, name, ...args);
+};
+require(${JSON.stringify(script)});`;
+  const input = JSON.stringify({ model: { display_name: 'Opus 5.5' }, session_id: 'mine', prompt_cache: { caching_observed: true, expires_at: 2000000000, ttl: '1h' } });
+  execFileSync(process.execPath, ['-e', code], { input, env: { ...process.env, CLAUDE_CONFIG_DIR: claudeDir }, cwd: tmp });
+  assert.strictEqual(fs.readFileSync(file, 'utf8'), before);
+});
+
 // Line 2 without colors, for a payload in `dir`.
 function line2(dir) {
   const env = { ...process.env, CLAUDE_CONFIG_DIR: claudeDir, CODEX_HOME: path.join(tmp, 'codex') };
