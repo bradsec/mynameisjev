@@ -5,6 +5,10 @@
 - On Windows, a hook waiting for a lock no longer drops its update when the
   holder releases the lock at that moment (Windows reports EPERM while the
   lock file is being deleted).
+- A released lock file is renamed away before it is deleted, so the lock
+  is free at once even while Windows antivirus still holds the old file.
+- Near the end of its budget, the prompt hook waits for the state lock only
+  as long as the budget allows.
 - The prompt hook counts its 4 s budget from process start, as Claude
   Code's 5 s hook timeout does, so slow Node startup no longer eats into
   the margin.

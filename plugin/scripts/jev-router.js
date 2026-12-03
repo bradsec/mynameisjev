@@ -94,10 +94,13 @@ const STREAK_UP = 3;
 
 const readState = st.readState;
 
-// The hook never fails a prompt over a state write.
+// The hook never fails a prompt over a state write. Near the end of the
+// prompt budget a write waits for the lock only until writeDeadline (set by
+// main), so it cannot carry the hook toward Claude Code's 5 s timeout.
+let writeDeadline = Infinity;
 function writeState(state) {
   try {
-    st.writeState(state);
+    st.writeState(state, { waitMs: Math.max(0, Math.min(500, writeDeadline - Date.now())) });
   } catch (e) {
     // best-effort only
   }
@@ -854,6 +857,7 @@ function main() {
     // Counted from process start, as Claude Code's 5 s hook timeout is: Node
     // startup on a loaded machine can take most of a second.
     const deadline = Math.floor(performance.timeOrigin) + 4000;
+    writeDeadline = deadline + 150;
     const remaining = () => Math.max(0, deadline - Date.now() - 100);
     const state = readState();
     if (!state.enabled) return;

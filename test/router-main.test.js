@@ -32,6 +32,32 @@ global.fetch = (_, opts) => new Promise((_, reject) => opts.signal.addEventListe
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
 
+// The state write after the deadline was the one step with its own clock:
+// up to 500 ms for the lock. Windows CI took 4.53 s in all.
+test('a held state lock does not stretch the prompt run past its budget', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'jev-budget-'));
+  try {
+    const data = path.join(dir, 'mynameisjev');
+    fs.mkdirSync(data);
+    fs.writeFileSync(path.join(data, 'state.json'), JSON.stringify({ enabled: true, sync: true }));
+    fs.writeFileSync(path.join(data, 'state.lock'), '');
+    const stub = path.join(dir, 'slow.js');
+    fs.writeFileSync(stub, `
+const sync = require(${JSON.stringify(path.join(__dirname, '../plugin/scripts/jev-sync.js'))});
+sync.syncAgents = () => { const end = Date.now() + 1800; while (Date.now() < end) {} return 'unchanged'; };
+global.fetch = (_, opts) => new Promise((_, reject) => opts.signal.addEventListener('abort', () => reject(Object.assign(new Error('aborted'), { name: 'AbortError' }))));
+`);
+    const start = Date.now();
+    execFileSync(process.execPath, ['--require', stub, script], {
+      input: JSON.stringify({ prompt: 'Please analyze this complicated request carefully.', session_id: 'budget' }),
+      env: { ...process.env, CLAUDE_CONFIG_DIR: dir, OPENROUTER_API_KEY: 'test', CODEX_HOME: dir },
+      timeout: 6000,
+    });
+    const took = Date.now() - start;
+    assert.ok(took < 4350, `hook took ${took} ms with the state lock held`);
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
 const script = path.join(__dirname, '..', 'plugin', 'scripts', 'jev-router.js');
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'jev-main-'));
 test.after(() => fs.rmSync(tmp, { recursive: true, force: true }));
