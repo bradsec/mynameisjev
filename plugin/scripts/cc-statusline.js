@@ -124,10 +124,8 @@ function sharePromptCache(session, pc) {
 
 function updateSharedPromptCache(file, session, pc) {
   let all = {};
-  try {
-    all = JSON.parse(fs.readFileSync(file, 'utf8'));
-  } catch (_) {
-  }
+  const raw = require('./jev-state').readFileForUpdate(file);
+  if (raw !== null) try { all = JSON.parse(raw); } catch (_) {}
   const prev = all[session] || {};
   const next = {
     expires_at: Number.isFinite(pc.expires_at) ? pc.expires_at : (prev.expires_at ?? null),

@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- A shared file that briefly refuses a read (Windows, often antivirus) no
+  longer counts as empty. Session effort, prompt-cache and state updates
+  used to write over other sessions' entries and saved settings then; they
+  now retry briefly and skip the write if the file stays unreadable.
 - On Windows, a hook waiting for a lock no longer drops its update when the
   holder releases the lock at that moment (Windows reports EPERM while the
   lock file is being deleted).

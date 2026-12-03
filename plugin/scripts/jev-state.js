@@ -45,6 +45,23 @@ function writeFileAtomic(file, text) {
   }
 }
 
+// Windows can briefly refuse to read a file just renamed into place (often
+// antivirus). Reading that as "no data" would wipe other writers' entries,
+// so retry briefly, then fail and let the caller skip its write.
+function readFileForUpdate(file) {
+  for (let attempt = 0; ; attempt++) {
+    try { return fs.readFileSync(file, 'utf8'); }
+    catch (e) {
+      if (e.code === 'ENOENT') return null;
+      if ((e.code === 'EPERM' || e.code === 'EACCES' || e.code === 'EBUSY') && attempt < 4) {
+        sleepMs(10 * (2 ** attempt));
+        continue;
+      }
+      throw e;
+    }
+  }
+}
+
 // How long a best-effort shared write (session effort, prompt cache) waits
 // for its lock. Windows CI held these locks for up to 207 ms; a waiter that
 // gives up drops its write. Hooks time out after 5 s or more.
@@ -58,7 +75,8 @@ function shareEffort(session, level) {
 
 function updateSharedEffort(file, session, level) {
   let all = {};
-  try { all = JSON.parse(fs.readFileSync(file, 'utf8')); } catch (_) {}
+  const raw = readFileForUpdate(file);
+  if (raw !== null) try { all = JSON.parse(raw); } catch (_) {}
   if (all[session] && all[session].level === level) return;
   const now = Date.now();
   for (const [id, value] of Object.entries(all)) {
@@ -382,15 +400,21 @@ function assignInPlace(target, src) {
 function writeState(state, { waitMs = 500 } = {}) {
   const file = dataFile('state.json');
   const lock = dataFile('state.lock');
-  return withLock(lock, waitMs, () => {
+  const result = withLock(lock, waitMs, () => {
     let out = state;
     if (state[BASE] && fs.existsSync(file)) {
-      out = merge(state[BASE], clone(state), readStateFile());
+      let raw;
+      try { raw = readFileForUpdate(file); } catch (_) { return false; }
+      let current;
+      try { current = raw === null ? readStateFile() : normalize(JSON.parse(raw)); }
+      catch (_) { current = normalize({}); }
+      out = merge(state[BASE], clone(state), current);
       assignInPlace(state, out);
     }
     writeFileAtomic(file, JSON.stringify(out, null, 2));
     if (state[BASE]) state[BASE] = clone(out);
-  }).ok;
+  });
+  return result.ok && result.value !== false;
 }
 
 // Route bookkeeping. Sessions run side by side, so each keeps its own route;
@@ -537,7 +561,7 @@ function projectDir(fallback) {
 }
 
 module.exports = {
-  PLUGIN_ID, claudeDir, codexHome, dataDir, dataFile, writeFileAtomic, withLock, SHARED_LOCK_WAIT_MS, shareEffort, DEFAULT_STATE, readState, writeState,
+  PLUGIN_ID, claudeDir, codexHome, dataDir, dataFile, writeFileAtomic, readFileForUpdate, withLock, SHARED_LOCK_WAIT_MS, shareEffort, DEFAULT_STATE, readState, writeState,
   putRoute, routeFor, putSessionSetting, preferFor, reviewFor, guidedFor, markGuided, helperGuidedFor, markHelperGuided, addCodexOutcome,
   PROJECT_CONFIG, readProjectConfig, projectDir, COLD_GUARD_TOKENS, addCost,
   MODEL_FAMILIES, GENERAL_TYPES, TIER_INFO,
