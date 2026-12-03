@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+- On Windows, a hook waiting for a lock no longer drops its update when the
+  holder releases the lock at that moment (Windows reports EPERM while the
+  lock file is being deleted).
+- The prompt hook counts its 4 s budget from process start, as Claude
+  Code's 5 s hook timeout does, so slow Node startup no longer eats into
+  the margin.
+
 ## 0.3.39
 
 - Session effort and prompt-cache updates wait up to 1 s for their lock,

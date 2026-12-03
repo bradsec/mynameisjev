@@ -79,8 +79,11 @@ function withLock(lockFile, waitMs, fn) {
       fs.closeSync(fd);
       locked = true;
     } catch (e) {
-      if (e.code !== 'EEXIST') throw e;
-      try {
+      // Windows refuses to open a file another process is deleting, with
+      // EPERM: the holder is releasing the lock, so wait like EEXIST.
+      const releasing = e.code === 'EPERM' && process.platform === 'win32';
+      if (e.code !== 'EEXIST' && !releasing) throw e;
+      if (e.code === 'EEXIST') try {
         if (Date.now() - fs.statSync(lockFile).mtimeMs > 5000) fs.unlinkSync(lockFile);
       } catch (e2) { /* another writer removed it */ }
       if (!locked && Date.now() < deadline) sleepMs(10);

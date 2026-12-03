@@ -139,6 +139,31 @@ test('concurrent effort updates keep both sessions', async () => {
   assert.equal(all['effort-b'].level, 'high');
 });
 
+// Windows CI: opening a lock file that another process is deleting failed
+// with EPERM in 6 of 60 runs, and the waiter dropped its write.
+test('on Windows, a lock that is being deleted counts as busy, not as an error', (t) => {
+  const platform = Object.getOwnPropertyDescriptor(process, 'platform');
+  Object.defineProperty(process, 'platform', { value: 'win32' });
+  t.after(() => Object.defineProperty(process, 'platform', platform));
+  const lock = path.join(st.dataDir, 'deleting.lock');
+  const realOpen = fs.openSync;
+  let refusals = 2;
+  t.mock.method(fs, 'openSync', (...args) => {
+    if (args[0] === lock && refusals-- > 0) { const e = new Error('deleting'); e.code = 'EPERM'; throw e; }
+    return realOpen(...args);
+  });
+  assert.deepStrictEqual(st.withLock(lock, 1000, () => 'ran'), { ok: true, value: 'ran' });
+});
+
+test('elsewhere, EPERM on a lock is still an error', (t) => {
+  const platform = Object.getOwnPropertyDescriptor(process, 'platform');
+  Object.defineProperty(process, 'platform', { value: 'linux' });
+  t.after(() => Object.defineProperty(process, 'platform', platform));
+  const lock = path.join(st.dataDir, 'denied.lock');
+  t.mock.method(fs, 'openSync', () => { const e = new Error('denied'); e.code = 'EPERM'; throw e; });
+  assert.throws(() => st.withLock(lock, 1000, () => 'ran'), /denied/);
+});
+
 // Windows CI held the effort lock for up to 207 ms, past the old 200 ms wait,
 // and the waiting session's write was lost.
 test('an effort update waits out a slow lock holder', async () => {
