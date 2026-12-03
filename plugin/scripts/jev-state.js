@@ -92,7 +92,16 @@ function withLock(lockFile, waitMs, fn) {
   if (!locked) return { ok: false, value: undefined };
   try { return { ok: true, value: fn() }; }
   finally {
-    try { fs.unlinkSync(lockFile); } catch (e) { /* another writer removed it */ }
+    // Windows keeps a deleted file's name taken while another process (often
+    // antivirus) has it open: up to 741 ms on CI. Renaming it away first
+    // frees the lock name at once; the renamed file goes when that closes.
+    let release = lockFile;
+    try {
+      const away = `${lockFile}.${process.pid}.${Date.now()}.released`;
+      fs.renameSync(lockFile, away);
+      release = away;
+    } catch (e) { /* removed as stale, or rename refused: delete in place */ }
+    try { fs.unlinkSync(release); } catch (e) { /* another writer removed it */ }
   }
 }
 

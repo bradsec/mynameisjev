@@ -1,53 +1,46 @@
-// TEMPORARY diagnostic: after a holder deletes the lock on Windows, how long
-// does opening the lock name keep failing, and with which codes? Remove before merge.
+// TEMPORARY diagnostic: where the prompt hook spends time after its budget
+// deadline, per platform. Remove before merge.
 const test = require('node:test');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const { execFile } = require('child_process');
 
-const child = `
-const fs = require('fs');
-const st = require(${JSON.stringify(require.resolve('../plugin/scripts/jev-state'))});
-const codes = {}; let firstEperm = 0, lastFail = 0;
-const real = fs.openSync;
-fs.openSync = function (...args) {
-  try { return real.apply(this, args); }
-  catch (e) {
-    codes[e.code] = (codes[e.code] || 0) + 1;
-    if (e.code === 'EPERM' && !firstEperm) firstEperm = Date.now();
-    lastFail = Date.now();
-    throw e;
-  }
-};
-const start = Date.now();
-let result, thrown = null;
-try { result = st.withLock(st.dataFile('session-effort.lock'), 3000, () => Date.now()); } catch (e) { thrown = e.code; }
-const got = result && result.ok ? result.value : 0;
-process.stdout.write(JSON.stringify({ ok: !!(result && result.ok), thrown, codes, startedAt: start, epermMs: firstEperm ? (got || lastFail) - firstEperm : 0, got }));
-`;
+const script = path.join(__dirname, '..', 'plugin', 'scripts', 'jev-router.js');
 
-test('DIAGNOSTIC: lock name availability after delete', async () => {
+test('DIAGNOSTIC: prompt hook timeline', async () => {
   const rows = [];
-  for (let i = 0; i < 30; i++) {
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'jev-diag-'));
+  for (let i = 0; i < 8; i++) {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'jev-bdiag-'));
     try {
       const data = path.join(dir, 'mynameisjev');
       fs.mkdirSync(data);
-      const lock = path.join(data, 'session-effort.lock');
-      fs.writeFileSync(lock, '');
-      const done = new Promise((resolve) => execFile(process.execPath, ['-e', child],
-        { env: { ...process.env, CLAUDE_CONFIG_DIR: dir } },
-        (error, stdout) => resolve(error ? { crash: String(error) } : JSON.parse(stdout))));
-      await new Promise((r) => setTimeout(r, 600));
-      const unlinkedAt = Date.now();
-      fs.unlinkSync(lock);
-      const r = await done;
-      rows.push({ i, ...r, childStartLagMs: r.startedAt ? r.startedAt - (unlinkedAt - 600) : null, gotAfterUnlinkMs: r.got ? r.got - unlinkedAt : null });
+      fs.writeFileSync(path.join(data, 'state.json'), JSON.stringify({ enabled: true, sync: true }));
+      const stub = path.join(dir, 'slow.js');
+      fs.writeFileSync(stub, `
+const marks = {}; const t0 = Math.floor(performance.timeOrigin);
+const mark = (k) => { marks[k] = Date.now() - t0; };
+mark('stubLoaded');
+const st = require(${JSON.stringify(path.join(__dirname, '../plugin/scripts/jev-state.js'))});
+const realWrite = st.writeState;
+st.writeState = (...a) => { mark('writeStateStart'); try { return realWrite(...a); } finally { mark('writeStateEnd'); } };
+const sync = require(${JSON.stringify(path.join(__dirname, '../plugin/scripts/jev-sync.js'))});
+sync.syncAgents = () => { mark('syncStart'); const end = Date.now() + 1800; while (Date.now() < end) {} mark('syncEnd'); return 'unchanged'; };
+global.fetch = (_, opts) => { mark('fetchStart'); return new Promise((_, reject) => opts.signal.addEventListener('abort', () => { mark('aborted'); reject(Object.assign(new Error('aborted'), { name: 'AbortError' })); })); };
+process.on('exit', () => { mark('exit'); process.stderr.write('MARKS' + JSON.stringify(marks)); });
+`);
+      const spawnAt = Date.now();
+      const marks = await new Promise((resolve) => {
+        const child = execFile(process.execPath, ['--require', stub, script],
+          { env: { ...process.env, CLAUDE_CONFIG_DIR: dir, OPENROUTER_API_KEY: 'test', CODEX_HOME: dir }, timeout: 8000 },
+          (error, stdout, stderr) => {
+            const m = /MARKS(.*)$/.exec(stderr || '');
+            resolve({ ...(m ? JSON.parse(m[1]) : { error: String(error) }), parentTotal: Date.now() - spawnAt });
+          });
+        child.stdin.end(JSON.stringify({ prompt: 'Please analyze this complicated request carefully.', session_id: 'budget' }));
+      });
+      rows.push(marks);
     } finally { fs.rmSync(dir, { recursive: true, force: true }); }
   }
-  const bad = rows.filter((r) => !r.ok || r.gotAfterUnlinkMs > 100);
-  const lags = rows.map((r) => r.childStartLagMs).filter((x) => x != null);
-  console.log(`LOCKDIAG ${process.platform} ${process.version}: rounds=30 failed=${rows.filter((r) => !r.ok).length} slowAcquire=${bad.length} maxChildStartLag=${Math.max(...lags)} maxGotAfterUnlink=${Math.max(...rows.map((r) => r.gotAfterUnlinkMs || 0))}`);
-  for (const r of bad) console.log('LOCKDIAG row', JSON.stringify(r));
+  for (const r of rows) console.log('BUDGETDIAG', process.platform, process.version, JSON.stringify(r));
 });

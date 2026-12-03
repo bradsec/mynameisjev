@@ -165,18 +165,29 @@ test('elsewhere, EPERM on a lock is still an error', (t) => {
 });
 
 // Windows CI held the effort lock for up to 207 ms, past the old 200 ms wait,
-// and the waiting session's write was lost.
+// and the waiting session's write was lost. The holder releases through
+// withLock, as real holders do.
 test('an effort update waits out a slow lock holder', async () => {
-  const lock = st.dataFile('session-effort.lock');
-  fs.writeFileSync(lock, '');
-  const script = `require(${JSON.stringify(require.resolve('../plugin/scripts/jev-state'))}).shareEffort('effort-slow', 'high')`;
-  const child = new Promise((resolve, reject) => execFile(process.execPath, ['-e', script],
+  const state = JSON.stringify(require.resolve('../plugin/scripts/jev-state'));
+  const held = path.join(claudeDir, 'holder-has-lock');
+  const holder = `const st = require(${state});
+st.withLock(st.dataFile('session-effort.lock'), 1000, () => {
+  require('fs').writeFileSync(${JSON.stringify(held)}, '');
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 600);
+});`;
+  const run = (script) => new Promise((resolve, reject) => execFile(process.execPath, ['-e', script],
     { env: { ...process.env, CLAUDE_CONFIG_DIR: claudeDir } }, (error) => error ? reject(error) : resolve()));
-  await new Promise((resolve) => setTimeout(resolve, 600));
-  fs.unlinkSync(lock);
-  await child;
+  const holding = run(holder);
+  while (!fs.existsSync(held)) await new Promise((resolve) => setTimeout(resolve, 10));
+  await Promise.all([holding, run(`require(${state}).shareEffort('effort-slow', 'high')`)]);
   const all = JSON.parse(fs.readFileSync(st.dataFile('session-effort.json'), 'utf8'));
   assert.equal(all['effort-slow']?.level, 'high');
+});
+
+test('a released lock leaves no files behind', () => {
+  const lock = path.join(st.dataDir, 'tidy.lock');
+  assert.deepStrictEqual(st.withLock(lock, 100, () => 'ran'), { ok: true, value: 'ran' });
+  assert.deepStrictEqual(fs.readdirSync(st.dataDir).filter((f) => f.startsWith('tidy.lock')), []);
 });
 
 test('concurrent prompt-cache updates keep both sessions', async () => {
