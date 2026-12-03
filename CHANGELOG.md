@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.3.39
 
 - Session effort and prompt-cache updates wait up to 1 s for their lock,
   not 200 ms. Windows can hold the lock longer than 200 ms, and the waiting
