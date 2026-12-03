@@ -7,14 +7,17 @@ const os = require('os');
 const path = require('path');
 const { execFileSync } = require('child_process');
 
-test('prompt run stays within its budget after slow optional work', () => {
+test('prompt run stays within its budget after slow startup and slow optional work', () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'jev-budget-'));
   try {
     const data = path.join(dir, 'mynameisjev');
     fs.mkdirSync(data);
     fs.writeFileSync(path.join(data, 'state.json'), JSON.stringify({ enabled: true, sync: true }));
     const stub = path.join(dir, 'slow.js');
+    // The busy wait stands in for slow Node startup on a loaded Windows
+    // runner: Claude Code's 5 s hook timeout counts it, so the budget must too.
     fs.writeFileSync(stub, `
+{ const end = Date.now() + 800; while (Date.now() < end) {} }
 const sync = require(${JSON.stringify(path.join(__dirname, '../plugin/scripts/jev-sync.js'))});
 sync.syncAgents = () => { const end = Date.now() + 1800; while (Date.now() < end) {} return 'unchanged'; };
 global.fetch = (_, opts) => new Promise((_, reject) => opts.signal.addEventListener('abort', () => reject(Object.assign(new Error('aborted'), { name: 'AbortError' }))));

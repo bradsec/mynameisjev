@@ -851,7 +851,9 @@ function main() {
   let input = '';
   process.stdin.on('data', (chunk) => { input += chunk; });
   process.stdin.on('end', async () => {
-    const deadline = Date.now() + 4000;
+    // Counted from process start, as Claude Code's 5 s hook timeout is: Node
+    // startup on a loaded machine can take most of a second.
+    const deadline = Math.floor(performance.timeOrigin) + 4000;
     const remaining = () => Math.max(0, deadline - Date.now() - 100);
     const state = readState();
     if (!state.enabled) return;
