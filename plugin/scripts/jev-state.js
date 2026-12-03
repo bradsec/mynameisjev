@@ -495,7 +495,7 @@ const GENERAL_TYPES = new Set([undefined, null, '', 'general-purpose', 'claude']
 // plugin as mynameisjev:<name>), its model and its reasoning effort. Large
 // and hardest share a model and differ in effort.
 const TIER_INFO = {
-  tiny: { agent: 'mynameisjev:tiny', model: 'haiku', effort: 'low' },
+  tiny: { agent: 'mynameisjev:tiny', model: 'haiku', effort: 'medium' },
   everyday: { agent: 'mynameisjev:everyday', model: 'sonnet', effort: 'medium' },
   large: { agent: 'mynameisjev:large', model: 'opus', effort: 'high' },
   hardest: { agent: 'mynameisjev:hardest', model: 'opus', effort: 'xhigh' },

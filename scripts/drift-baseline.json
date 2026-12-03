@@ -105,6 +105,6 @@
     "openai/gpt-oss-safeguard-20b",
     "typesafe/jev-router"
   ],
-  "claudeCode": "2.1.330",
-  "codex": "rust-v0.171.0"
+  "claudeCode": "2.1.335",
+  "codex": "rust-v0.173.0"
 }

@@ -306,9 +306,9 @@ test('override: parses "+" prefixes, not look-alikes', () => {
 
 test('override: tier and claude notes', () => {
   const tier = router.overrideAdvice(router.parseOverride('+tiny rename x'), ctx());
-  assert.match(tier.note, /"mynameisjev:tiny" subagent \(haiku, low effort\)\. Delegate it without asking/);
+  assert.match(tier.note, /"mynameisjev:tiny" subagent \(haiku, medium effort\)\. Delegate it without asking/);
   assert.deepStrictEqual(tier.route, ['claude', 'haiku', 'suggested']);
-  assert.strictEqual(tier.effort, 'low');
+  assert.strictEqual(tier.effort, 'medium');
   const here = router.overrideAdvice(router.parseOverride('+claude do it'), ctx());
   assert.match(here.note, /Handle this message here/);
   assert.deepStrictEqual(here.route, ['claude', 'opus', 'session']);

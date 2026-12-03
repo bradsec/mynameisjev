@@ -19,7 +19,7 @@ long pasted runs, emails, URLs, IP addresses, phone numbers and full paths
 replaced (see [Privacy](#privacy)).
 
 - **Model-aware delegation.** Knows which Claude model the session runs and
-  only suggests a helper (`mynameisjev:tiny` on Haiku at low effort,
+  only suggests a helper (`mynameisjev:tiny` on Haiku at medium effort,
   `:everyday` on Sonnet at medium effort, `:large` on Opus at high effort,
   `:hardest` on Opus at extra-high effort) when it is cheaper, stronger, or
   keeps bulky output out of your main context. Jev uses Fable only when you
@@ -570,14 +570,18 @@ Codex, and the notification and the status line's Codex line show the
 notification uses OSC 9 in iTerm2, WezTerm, Windows Terminal and ConEmu,
 OSC 99 in Kitty, and OSC 777 elsewhere (Ghostty, Warp, urxvt).
 
-Notes are suggestions. To make Claude follow them without asking, add this to
+Notes are suggestions. To have Claude follow Jev router notes, add this to
 your `~/.claude/CLAUDE.md`:
 
 ```markdown
 - Follow Jev router notes (hook context starting "Jev sized this message"):
   when one says to route the task to Codex or delegate it to a mynameisjev:*
-  subagent, do so without asking. Do the work inline only when I ask you to.
+  subagent, do so unless the task needs this conversation's context or I ask
+  you to do it yourself.
 ```
+
+`/claude-api prompt-audit` may flag a blanket delegate rule. This rule applies
+only to Jev router notes.
 
 ## Per-project settings
 

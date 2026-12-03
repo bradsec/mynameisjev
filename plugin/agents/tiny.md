@@ -6,7 +6,7 @@ description: >
   work only.
 tools: [Read, Edit, Grep, Glob, Bash]
 model: haiku
-effort: low
+effort: medium
 maxTurns: 25
 ---
 
