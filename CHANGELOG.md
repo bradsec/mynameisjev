@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.3.41
+
+- The weekly drift check closes its open `drift` issue when a run finds no
+  drift, so the issue no longer stays open after the baseline is updated.
+
 ## 0.3.40
 
 - A shared file that briefly refuses a read (Windows, often antivirus) no
