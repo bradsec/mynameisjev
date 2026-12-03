@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.3.38
+
+- The drift baseline tracks Claude Code 2.1.335 and Codex rust-v0.173.0.
+- The `mynameisjev:tiny` Haiku helper now uses medium effort, including
+  routing advice and its agent definition.
+- The suggested `CLAUDE.md` rule scopes delegation to Jev router notes and
+  allows tasks that need conversation context to stay inline.
+
 ## 0.3.37
 
 - **Breaking:** Node.js 22 or later is required. Node 18 and 20 are past
