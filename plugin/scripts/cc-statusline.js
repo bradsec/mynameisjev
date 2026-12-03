@@ -119,7 +119,7 @@ function sharePromptCache(session, pc) {
   const st = require('./jev-state');
   let file;
   try { file = st.dataFile('prompt-cache.json'); } catch (_) { return; }
-  try { st.withLock(st.dataFile('prompt-cache.lock'), 200, () => updateSharedPromptCache(file, session, pc)); } catch (_) {}
+  try { st.withLock(st.dataFile('prompt-cache.lock'), st.SHARED_LOCK_WAIT_MS, () => updateSharedPromptCache(file, session, pc)); } catch (_) {}
 }
 
 function updateSharedPromptCache(file, session, pc) {

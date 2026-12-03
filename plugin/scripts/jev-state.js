@@ -45,10 +45,15 @@ function writeFileAtomic(file, text) {
   }
 }
 
+// How long a best-effort shared write (session effort, prompt cache) waits
+// for its lock. Windows CI held these locks for up to 207 ms; a waiter that
+// gives up drops its write. Hooks time out after 5 s or more.
+const SHARED_LOCK_WAIT_MS = 1000;
+
 function shareEffort(session, level) {
   let file;
   try { file = dataFile('session-effort.json'); } catch (_) { return; }
-  try { withLock(dataFile('session-effort.lock'), 200, () => updateSharedEffort(file, session, level)); } catch (_) {}
+  try { withLock(dataFile('session-effort.lock'), SHARED_LOCK_WAIT_MS, () => updateSharedEffort(file, session, level)); } catch (_) {}
 }
 
 function updateSharedEffort(file, session, level) {
@@ -520,7 +525,7 @@ function projectDir(fallback) {
 }
 
 module.exports = {
-  PLUGIN_ID, claudeDir, codexHome, dataDir, dataFile, writeFileAtomic, withLock, shareEffort, DEFAULT_STATE, readState, writeState,
+  PLUGIN_ID, claudeDir, codexHome, dataDir, dataFile, writeFileAtomic, withLock, SHARED_LOCK_WAIT_MS, shareEffort, DEFAULT_STATE, readState, writeState,
   putRoute, routeFor, putSessionSetting, preferFor, reviewFor, guidedFor, markGuided, helperGuidedFor, markHelperGuided, addCodexOutcome,
   PROJECT_CONFIG, readProjectConfig, projectDir, COLD_GUARD_TOKENS, addCost,
   MODEL_FAMILIES, GENERAL_TYPES, TIER_INFO,

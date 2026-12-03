@@ -121,7 +121,7 @@ function save(hookInput) {
 // guard block the next prompt, so drop it until the next reply records one.
 function forgetPromptCache(sessionId) {
   const file = st.dataFile('prompt-cache.json');
-  st.withLock(st.dataFile('prompt-cache.lock'), 200, () => forgetPromptCacheLocked(file, sessionId));
+  st.withLock(st.dataFile('prompt-cache.lock'), st.SHARED_LOCK_WAIT_MS, () => forgetPromptCacheLocked(file, sessionId));
 }
 
 function forgetPromptCacheLocked(file, sessionId) {
