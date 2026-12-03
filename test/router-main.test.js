@@ -28,7 +28,11 @@ global.fetch = (_, opts) => new Promise((_, reject) => opts.signal.addEventListe
       env: { ...process.env, CLAUDE_CONFIG_DIR: dir, OPENROUTER_API_KEY: 'test', CODEX_HOME: dir },
       timeout: 6000,
     });
-    assert.ok(Date.now() - start < 4500, 'hook exceeded 4.5 s budget');
+    // Claude Code kills the hook at 5 s. The hook stops its own work by
+    // 4.15 s; on loaded Windows CI runners, with test files running in
+    // parallel, the whole run measured up to 4.52 s. 4.8 s keeps a margin
+    // under the real limit without failing on runner noise.
+    assert.ok(Date.now() - start < 4800, 'hook exceeded 4.8 s budget');
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
 
