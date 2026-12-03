@@ -23,21 +23,12 @@ for (const name of ['openSync', 'renameSync', 'unlinkSync', 'statSync', 'writeFi
   };
 }
 const session = process.argv[1];
-const file = st.dataFile('session-effort.json');
 const start = Date.now();
-let got = null, done = null, writeError = null, lockError = null, result;
-try {
-  result = st.withLock(st.dataFile('session-effort.lock'), st.SHARED_LOCK_WAIT_MS, () => {
-    got = Date.now();
-    let all = {};
-    try { all = JSON.parse(fs.readFileSync(file, 'utf8')); } catch (_) {}
-    all[session] = { level: 'high', at: Date.now() };
-    try { st.writeFileAtomic(file, JSON.stringify(all)); } catch (e) { writeError = e.code; }
-    done = Date.now();
-  });
-} catch (e) { lockError = e.code; }
+let thrown = null;
+try { st.shareEffort(session, 'high'); } catch (e) { thrown = e.code || String(e); }
 const end = Date.now();
-process.stdout.write(JSON.stringify({ session, ok: result ? result.ok : false, bootMs: start - t0, waitMs: got ? got - start : end - start, holdMs: got ? done - got : null, releaseMs: done ? end - done : null, writeError, lockError, errors, startAbs: start, gotAbs: got, endAbs: end }));
+let opens = 0;
+process.stdout.write(JSON.stringify({ session, ok: true, bootMs: start - t0, totalMs: end - start, thrown, errors, startAbs: start, endAbs: end }));
 `;
 
 function run(dir, session) {

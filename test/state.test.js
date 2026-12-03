@@ -130,11 +130,23 @@ test('a rename that stays busy preserves the old file', (t) => {
 });
 
 test('concurrent effort updates keep both sessions', async () => {
-  const script = `require(${JSON.stringify(require.resolve('../plugin/scripts/jev-state'))}).shareEffort(process.argv[1], 'high')`;
+  // TEMPORARY tracing: printed only when a session's write is lost.
+  const script = `const fs = require('fs'); const t0 = Date.now(); const log = [];
+for (const name of ['openSync', 'renameSync', 'unlinkSync', 'statSync', 'writeFileSync', 'readFileSync', 'mkdirSync']) {
+  const real = fs[name];
+  fs[name] = function (...args) {
+    const at = Date.now() - t0;
+    try { const r = real.apply(this, args); log.push(name + ' ok @' + at + '+' + (Date.now() - t0 - at) + ' ' + require('path').basename(String(args[0]))); return r; }
+    catch (e) { log.push(name + ' ' + e.code + ' @' + at + ' ' + require('path').basename(String(args[0]))); throw e; }
+  };
+}
+require(${JSON.stringify(require.resolve('../plugin/scripts/jev-state'))}).shareEffort(process.argv[1], 'high');
+process.stdout.write(JSON.stringify({ session: process.argv[1], startAt: t0, endAt: Date.now(), log: log.filter((l, i) => !l.startsWith('openSync EEXIST') || i === 0 || !log[i - 1].startsWith('openSync EEXIST')) }));`;
   const run = (session) => new Promise((resolve, reject) => execFile(process.execPath, ['-e', script, session],
-    { env: { ...process.env, CLAUDE_CONFIG_DIR: claudeDir } }, (error) => error ? reject(error) : resolve()));
-  await Promise.all([run('effort-a'), run('effort-b')]);
+    { env: { ...process.env, CLAUDE_CONFIG_DIR: claudeDir } }, (error, stdout) => error ? reject(error) : resolve(stdout)));
+  const traces = await Promise.all([run('effort-a'), run('effort-b')]);
   const all = JSON.parse(fs.readFileSync(st.dataFile('session-effort.json'), 'utf8'));
+  if (!all['effort-a'] || !all['effort-b']) for (const t of traces) console.log('EFFORTTRACE', t);
   assert.equal(all['effort-a'].level, 'high');
   assert.equal(all['effort-b'].level, 'high');
 });
