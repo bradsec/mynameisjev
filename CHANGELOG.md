@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- Session effort and prompt-cache updates wait up to 1 s for their lock,
+  not 200 ms. Windows can hold the lock longer than 200 ms, and the waiting
+  session's update was lost.
+
 ## 0.3.38
 
 - The drift baseline tracks Claude Code 2.1.335 and Codex rust-v0.173.0.

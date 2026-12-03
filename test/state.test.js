@@ -139,6 +139,21 @@ test('concurrent effort updates keep both sessions', async () => {
   assert.equal(all['effort-b'].level, 'high');
 });
 
+// Windows CI held the effort lock for up to 207 ms, past the old 200 ms wait,
+// and the waiting session's write was lost.
+test('an effort update waits out a slow lock holder', async () => {
+  const lock = st.dataFile('session-effort.lock');
+  fs.writeFileSync(lock, '');
+  const script = `require(${JSON.stringify(require.resolve('../plugin/scripts/jev-state'))}).shareEffort('effort-slow', 'high')`;
+  const child = new Promise((resolve, reject) => execFile(process.execPath, ['-e', script],
+    { env: { ...process.env, CLAUDE_CONFIG_DIR: claudeDir } }, (error) => error ? reject(error) : resolve()));
+  await new Promise((resolve) => setTimeout(resolve, 600));
+  fs.unlinkSync(lock);
+  await child;
+  const all = JSON.parse(fs.readFileSync(st.dataFile('session-effort.json'), 'utf8'));
+  assert.equal(all['effort-slow']?.level, 'high');
+});
+
 test('concurrent prompt-cache updates keep both sessions', async () => {
   const script = require.resolve('../plugin/scripts/cc-statusline');
   const run = (session) => new Promise((resolve, reject) => execFile(process.execPath, [script],
