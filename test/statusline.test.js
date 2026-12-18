@@ -205,22 +205,23 @@ test('narrow terminals: account goes first, then bar length, then reset times', 
   assert.match(compact, /↺/);
 });
 
-test('phone-width terminals: usage rows first, every row fits, nothing cut off', () => {
+test('phone-width terminals: a few short rows, usage first, every row fits', () => {
   const input = { ...busy, effort: { level: 'medium' }, cost: { total_cost_usd: 1.5 } };
   for (const n of [30, 40, 50]) {
     const rows = plain(render({ enabled: true }, input, { COLUMNS: String(n) })).split('\n');
     // Claude Code's docs ask for four columns spare.
     for (const r of rows) assert.ok([...r].length <= n - 4, `${n}: "${r}" overflows`);
-    const all = rows.join('\n');
-    assert.match(rows[0], /^CTX /, `${n}: usage leads`);
-    assert.match(all, /5H (█*░* )?95%/);
-    assert.match(all, /7D (█*░* )?20%/);
-    assert.match(all, /↺/, `${n}: reset times kept`);
-    assert.match(all, /Opus 5\.5 \[medium\] · JEV on/);
-    assert.match(all, /\$ 1\.50/);
+    // Usage, then model and router (no Codex here): rows never wrap.
+    assert.strictEqual(rows.length, 2, `${n}: ${rows.join(' / ')}`);
+    assert.match(rows[0], /^CTX 40% · 5H 95%.* · 7D 20%/);
+    assert.match(rows[1], /^Opus 5\.5( \[medium\])? · JEV on/);
   }
-  // Bars stay when they cost no extra row.
-  assert.match(plain(render({ enabled: true }, busy, { COLUMNS: '70' })), /^CTX ██?░+ 40%/);
+  // Short reset times when they fit; the 7D one gives way first.
+  assert.match(plain(render({ enabled: true }, busy, { COLUMNS: '46' })), /^CTX 40% · 5H 95% ↺\d\d:\d\d · 7D 20% ↺[A-Z][a-z]{2}$/m);
+  assert.match(plain(render({ enabled: true }, busy, { COLUMNS: '40' })), /^CTX 40% · 5H 95% ↺\d\d:\d\d · 7D 20%$/m);
+  // No bars on phone widths, even when they would fit.
+  assert.match(plain(render({ enabled: true }, input, { COLUMNS: '66' })), /^CTX 40% · 5H 95%/);
+  assert.match(plain(render({ enabled: true }, input, { COLUMNS: '70' })), /\[medium\] · JEV on .*\$ 1\.50/);
 });
 
 test('gateway spend limit and the open pull request', () => {
@@ -229,7 +230,7 @@ test('gateway spend limit and the open pull request', () => {
   const out = plain(render({ enabled: true }, input));
   assert.match(out, /SPEND ██░░░░ 40% \$20\/\$50 day ↺ \d\d:\d\d/);
   assert.match(out, /PR #12 ✓/);
-  const narrow = plain(render({ enabled: true }, input, { COLUMNS: '40' }));
+  const narrow = plain(render({ enabled: true }, input, { COLUMNS: '60' }));
   assert.match(narrow, /SPEND (█*░* )?40%/);
   assert.match(plain(render({ enabled: true }, { ...busy, pr: { number: 7, kind: 'mr', review_state: 'draft' } })), /MR !7 draft/);
 });

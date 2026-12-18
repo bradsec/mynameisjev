@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.3.44
+
+- The phone-width status line is now at most three rows (four while a Codex
+  task runs): Claude usage, Codex usage, then model, router and branch. Rows
+  shorten themselves instead of wrapping, so Claude Code no longer drops
+  the last ones (Codex's 7D went missing). Bars are left out there, since
+  phone fonts draw their empty part as a dark gap.
+
 ## 0.3.43
 
 - The status line fits phone-width terminals (an iPhone over SSH, for

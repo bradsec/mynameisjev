@@ -181,6 +181,12 @@ test('status line shows the context of this session\'s Codex thread', { skip: pr
   }).toString();
   assert.match(render('ctx', 1000), /^CODEX plus · CTX ████░░░░ 50% · 5H ██░░░░ 30%/m);
   assert.match(render('ctx', 40), /^CODEX plus · CTX (█*░* )?50%/m);
+  // Phone width: the Codex row is the second, compact, and never wraps.
+  const phone = JSON.stringify({ model: { display_name: 'Opus 5.5' }, session_id: 'ctx', context_window: { used_percentage: 40 },
+    rate_limits: { five_hour: { used_percentage: 95, resets_at: nowSec + 3600 }, seven_day: { used_percentage: 20, resets_at: nowSec + 86400 } } });
+  const rows = execFileSync(process.execPath, [script], { input: phone, env: { ...env, COLUMNS: '44' }, cwd: tmp }).toString().split('\n');
+  assert.match(rows[1], /^CODEX CTX 50% · 5H 30%( ↺\d\d:\d\d)? · 7D 10%/);
+  assert.strictEqual(rows.length, 3, rows.join(' / '));
   assert.doesNotMatch(render('other', 1000), /CODEX plus · CTX/);
   // The rollout grows: the next render reads the new count.
   fs.appendFileSync(path.join(day, `rollout-2026-12-18T10-00-00-${thread}.jsonl`), `${tokenCount(192000)}\n`);
