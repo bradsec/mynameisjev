@@ -126,7 +126,7 @@ test('status line shows this session\'s running task on its own line', () => {
   fs.writeFileSync(logPath('s1'), `[${ago(1000)}] Running command: npm test\n`);
   writeJobs([{ id: 's1', sessionId: 'sess', status: 'running', phase: 'verifying', pid: process.pid, startedAt: ago(125000), logFile: logPath('s1') }]);
   const script = path.join(__dirname, '..', 'plugin', 'scripts', 'cc-statusline.js');
-  const env = { ...process.env, CLAUDE_CONFIG_DIR: claudeDir, CODEX_HOME: path.join(tmp, 'codex'), NO_COLOR: '1' };
+  const env = { ...process.env, CLAUDE_CONFIG_DIR: claudeDir, CODEX_HOME: path.join(tmp, 'codex'), NO_COLOR: '1', COLUMNS: '1000' };
   const render = (session) => execFileSync(process.execPath, [script], {
     input: JSON.stringify({ model: { display_name: 'Opus 5.5' }, session_id: session }), env, cwd: tmp,
   }).toString();

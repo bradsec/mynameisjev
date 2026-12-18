@@ -160,7 +160,23 @@ neither Jev's status line nor its data recording runs in that project.
 
 The rest of this section describes Jev's own status line. It follows
 [`NO_COLOR`](https://no-color.org), and on narrow terminals it drops the
-account name first, then shortens the usage bars, then the reset times.
+account name first, then shortens the usage bars. On phone-width terminals
+(an SSH app on a phone, for example) it switches to a narrow layout that
+leads with usage and wraps instead of being cut off:
+
+```
+CTX █░░ 38% · 5H ██░ 62% ↺ 14:40
+7D █░░ 41% ↺ Tue 02:00
+Opus 5.5 [medium] · JEV ✓ → opus
+simplefw · GIT main ~3 ↑4 · $ 4.20
+CODEX plus · 5H ███ 99% ↺ 19:46
+7D ██░ 70% ↺ Fri 09:00
+CODEX TASK failed after 1m55s
+```
+
+The width comes from the `COLUMNS` Claude Code sets, else the terminal
+itself; set `JEV_STATUSLINE_COLUMNS` in the `env` of your settings to
+override it.
 
 Line 1 shows the router's state next to the model:
 

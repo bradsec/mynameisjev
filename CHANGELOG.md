@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.3.43
+
+- The status line fits phone-width terminals (an iPhone over SSH, for
+  example). When even its compact first line is too wide, it switches to a
+  narrow layout: context, 5h and 7d usage with reset times come first, then
+  the model and router, the project, and Codex usage. Segments wrap onto new
+  rows instead of being cut off; bars stay only when they cost no extra row.
+- The status line allows for the two columns Claude Code indents it by, reads
+  the terminal's width itself when `COLUMNS` is not set, and takes
+  `JEV_STATUSLINE_COLUMNS` to set the width by hand.
+
 ## 0.3.42
 
 - Jev keeps tiny and everyday tasks on Luna and Sol when Codex defaults to

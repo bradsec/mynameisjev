@@ -57,6 +57,7 @@ function metricBar(label, pct, segments) {
   const filledBar = usageColor(pct, '█'.repeat(filled));
   const emptyBar  = mutedGray('░'.repeat(empty));
   const pctStr    = bold(usageColor(pct, String(Math.round(pct)) + '%'));
+  if (segments <= 0) return `${cyan(bold(label))} ${pctStr}`;
   return `${cyan(bold(label))} ${filledBar}${emptyBar} ${pctStr}`;
 }
 
@@ -71,6 +72,7 @@ function cacheBar(label, pct, segments) {
   const filledBar = usageColor(inv, '█'.repeat(filled));
   const emptyBar  = mutedGray('░'.repeat(empty));
   const pctStr    = bold(usageColor(inv, String(Math.round(clamped)) + '%'));
+  if (segments <= 0) return `${cyan(bold(label))} ${pctStr}`;
   return `${cyan(bold(label))} ${filledBar}${emptyBar} ${pctStr}`;
 }
 
@@ -298,12 +300,84 @@ function visibleWidth(text) {
   return [...text.replace(/\x1b\[[0-9;]*m/g, '')].length;
 }
 
-// The first layout that fits the terminal, else the most compact one.
-// Claude Code sets COLUMNS for status line commands; without it, the first.
+// Columns Claude Code itself takes from each status line row: it indents the
+// line by two and truncates what overflows with "…".
+const STATUS_MARGIN = 2;
+
+// Usable width of a status line row, or null when unknown (no limit).
+// JEV_STATUSLINE_COLUMNS overrides; then the COLUMNS Claude Code sets; then
+// the size of the controlling terminal, read directly since stdout is a pipe.
+function statusColumns() {
+  let cols = parseInt(process.env.JEV_STATUSLINE_COLUMNS, 10);
+  if (!(cols > 0)) cols = parseInt(process.env.COLUMNS, 10);
+  if (!(cols > 0)) cols = ttyColumns();
+  return cols > 0 ? Math.max(10, cols - STATUS_MARGIN) : null;
+}
+
+function ttyColumns() {
+  if (process.platform === 'win32') return null;
+  let fd;
+  try {
+    fd = fs.openSync('/dev/tty', fs.constants.O_RDONLY | fs.constants.O_NOCTTY | fs.constants.O_NONBLOCK);
+    const size = [];
+    const tty = require('tty');
+    if (!tty.isatty(fd)) return null;
+    // getWindowSize is on the native TTY handle that tty.WriteStream wraps.
+    const stream = new tty.WriteStream(fd);
+    stream.on('error', () => {});
+    stream._handle?.getWindowSize?.(size);
+    fd = null; // the stream owns it now
+    stream.destroy();
+    return size[0] > 0 ? size[0] : null;
+  } catch (_) {
+    return null;
+  } finally {
+    if (fd != null) try { fs.closeSync(fd); } catch (_) {}
+  }
+}
+
+const COLS = statusColumns();
+
+// The first layout that fits the terminal, else null; without a known width,
+// the first.
 function fitLine(layouts) {
-  const cols = parseInt(process.env.COLUMNS, 10);
-  if (!Number.isFinite(cols) || cols <= 0) return layouts[0];
-  return layouts.find((l) => visibleWidth(l) <= cols) || layouts[layouts.length - 1];
+  if (!COLS) return layouts[0];
+  return layouts.find((l) => visibleWidth(l) <= COLS) ?? null;
+}
+
+// Cut a rendered segment to width columns, keeping its colors, with "…".
+function truncateVisible(text, width) {
+  if (visibleWidth(text) <= width) return text;
+  let out = '';
+  let used = 0;
+  for (const part of text.split(/(\x1b\[[0-9;]*m)/)) {
+    if (part.startsWith('\x1b[')) { out += part; continue; }
+    for (const ch of part) {
+      if (used >= width - 1) return out + (NO_COLOR ? '…' : `${R}…`);
+      out += ch;
+      used++;
+    }
+  }
+  return out;
+}
+
+// Pack segments into as few rows of at most width columns as possible, in
+// order, joined by " · ". Rows that would overflow wrap instead of being cut
+// off by Claude Code; a single segment wider than a row is truncated.
+function flow(segments, width) {
+  const sepW = 3;
+  const rows = [];
+  let row = '';
+  for (const seg of segments.filter(Boolean)) {
+    if (row && visibleWidth(row) + sepW + visibleWidth(seg) <= width) {
+      row += mutedGray(' · ') + seg;
+      continue;
+    }
+    if (row) rows.push(row);
+    row = truncateVisible(seg, width);
+  }
+  if (row) rows.push(row);
+  return rows;
 }
 
 // ── Jev router state (line 1) ─────────────────────────────────────────────────
@@ -357,27 +431,29 @@ function routeSuffix(route) {
 // frequent status line runs start at most one). Returns '' when unavailable.
 // jobRunning: a Codex task of this session is running, so usage is refreshed
 // every minute instead of every five.
-function codexLine(state, jobRunning) {
+// Returns the line's segments (joined by " · " on wide terminals, packed into
+// rows on narrow ones), or []. bars: length of the usage bars, 0 for none.
+function codexParts(state, jobRunning, bars = 6) {
   let codex;
   try {
     codex = require('./jev-codex');
   } catch (_) {
-    return '';
+    return [];
   }
-  if (!codex.codexAvailable()) return '';
+  if (!codex.codexAvailable()) return [];
   const cache = codex.readCache();
   codex.refreshInBackgroundIfStale(cache, jobRunning ? codex.ACTIVE_MAX_AGE_MS : codex.CACHE_MAX_AGE_MS);
   const label = cyan(bold('CODEX'));
-  if (cache?.error) return `${label} ${mutedGray(`usage unavailable: ${cache.error}`)}`;
-  if (!cache?.limits) return `${label} ${mutedGray('usage loading…')}`;
+  if (cache?.error) return [`${label} ${mutedGray(`usage unavailable: ${cache.error}`)}`];
+  if (!cache?.limits) return [`${label} ${mutedGray('usage loading…')}`];
 
   const l = cache.limits;
   const nowSec = Date.now() / 1000;
   // A window whose reset time has passed has started over.
   const pctOf = w => (Number.isFinite(w.resetsAt) && w.resetsAt < nowSec ? 0 : Math.round(w.usedPercent));
   const parts = [l.planType ? `${label} ${green(l.planType)}` : label];
-  if (l.primary) parts.push(metricBar('5H', pctOf(l.primary), 6) + resetSuffix(l.primary.resetsAt, false));
-  if (l.secondary) parts.push(metricBar('7D', pctOf(l.secondary), 6) + resetSuffix(l.secondary.resetsAt, true));
+  if (l.primary) parts.push(metricBar('5H', pctOf(l.primary), bars) + resetSuffix(l.primary.resetsAt, false));
+  if (l.secondary) parts.push(metricBar('7D', pctOf(l.secondary), bars) + resetSuffix(l.secondary.resetsAt, true));
   if (l.reachedType || l.ordinaryUsageAllowed === false) parts.push(red('LIMIT REACHED'));
   const ageMin = Math.floor((Date.now() - cache.at) / 60000);
   if (ageMin >= (jobRunning ? 2 : 15)) parts.push(mutedGray(`${ageMin}m old`));
@@ -387,27 +463,26 @@ function codexLine(state, jobRunning) {
   if (last && Date.now() - Date.parse(last.at) < 5 * 60 * 60 * 1000) {
     parts.push(red(`→ codex resume ${last.threadId}`));
   }
-  return parts.join(mutedGray(' · '));
+  return parts;
 }
 
 // ── Codex task (fourth line) ──────────────────────────────────────────────────
 // This session's running Codex companion task: elapsed time, phase and the
 // latest step from its log. A finished task stays for a few minutes with its
-// outcome. Returns '' when there is none.
-function codexJobLine(job) {
-  if (!job) return '';
+// outcome. Returns the line's segments, or [] when there is none.
+function codexJobParts(job) {
+  if (!job) return [];
   const label = cyan(bold('CODEX TASK'));
-  const sep = mutedGray(' · ');
   const now = Date.now();
   if (job.status === 'queued' || job.status === 'running') {
     const parts = [`${label} ${amber(job.status)} ${job.startedAt ? require('./jev-codex-jobs').fmtElapsed(now - job.startedAt) : ''}`.trimEnd()];
     if (job.phase && job.phase !== job.status) parts.push(job.phase);
     if (job.last) parts.push(mutedGray(job.last.length > 80 ? `${job.last.slice(0, 79)}…` : job.last));
-    return parts.join(sep);
+    return parts;
   }
   const took = job.startedAt && job.completedAt ? ` after ${require('./jev-codex-jobs').fmtElapsed(job.completedAt - job.startedAt)}` : '';
   const outcome = job.status === 'completed' ? green(`done ✓${took}`) : red(`${job.status}${took}`);
-  return `${label} ${outcome}${sep}${mutedGray(`/codex:result ${job.id}`)}`;
+  return [`${label} ${outcome}`, mutedGray(`/codex:result ${job.id}`)];
 }
 
 // ── Git status ────────────────────────────────────────────────────────────────
@@ -600,11 +675,8 @@ process.stdin.on('end', () => {
 
     // ── Cache hit rate ─────────────────────────────────────────────────────
     // Session-wide when prompt_cache is present, else the per-turn estimate.
-    let cachePart = '';
     const hitRate = cacheHitRate(data);
-    if (hitRate != null) {
-      cachePart = cacheBar('CACHE', hitRate, 6);
-    }
+    let cacheNote = '';
 
     // Cache state: minutes until a warm cache expires, or the re-cache bill a
     // cold cache will charge on the next turn, plus unexplained misses and the
@@ -615,19 +687,21 @@ process.stdin.on('end', () => {
       const nowSec = Date.now() / 1000;
       if (pc.warm && Number.isFinite(pc.expires_at)) {
         const mins = Math.max(0, Math.ceil((pc.expires_at - nowSec) / 60));
-        cachePart += ` ${mutedGray(`warm ${mins}m`)}`;
+        cacheNote += ` ${mutedGray(`warm ${mins}m`)}`;
       } else {
         const recache = Number.isFinite(pc.recache_tokens_if_cold)
           ? ` re-cache ${fmtTokens(pc.recache_tokens_if_cold)}`
           : '';
-        cachePart += ` ${orange(`cold${recache}`)}`;
-        if (coldGuardArmed(state, session, pc)) cachePart += ` ${red('guard armed')}`;
+        cacheNote += ` ${orange(`cold${recache}`)}`;
+        if (coldGuardArmed(state, session, pc)) cacheNote += ` ${red('guard armed')}`;
       }
       if (pc.misses > 0) {
         const cause = pc.last_miss_cause?.causes?.[0];
-        cachePart += ` ${red(`miss ${pc.misses}${cause ? ` (${cause})` : ''}`)}`;
+        cacheNote += ` ${red(`miss ${pc.misses}${cause ? ` (${cause})` : ''}`)}`;
       }
     }
+    const cacheFor = (segments) => ((hitRate != null ? cacheBar('CACHE', hitRate, segments) : '') + cacheNote).trim();
+    const cachePart = cacheFor(6);
 
     // ── Rate limit bars (claude.ai subscription only) ──────────────────────
     const fiveHour  = data.rate_limits?.five_hour;
@@ -677,6 +751,14 @@ process.stdin.on('end', () => {
       }
     }
 
+    // Narrow form: "GIT main ~3 ↑4" (clean shows nothing).
+    const gitCompact = git
+      ? [`${cyan(bold('GIT'))} ${white(git.branch)}`,
+         git.dirtyCount > 0 ? `${cyan(bold('~'))}${white(String(git.dirtyCount))}` : '',
+         git.unpushed > 0 ? `${cyan(bold('↑'))}${white(String(git.unpushed))}` : '',
+         git.behind > 0 ? `${cyan(bold('↓'))}${white(String(git.behind))}` : ''].filter(Boolean).join(' ')
+      : '';
+
     // ── Assemble output ────────────────────────────────────────────────────
     // Line 1: Name · Plan │ ModelName [effort] │ JEV ✓ │ CTX ████░░░░ nn% · 5H ████░░ nn% ↺HH:MM · 7D ████░░ nn%
     // Line 2: dirname · remote · GIT branch · ~n · ↑n · ↓n · TOK IN nn.nk / nnnk · OUT nn.nk · $ n.nn · CACHE ████░░ nn%
@@ -713,28 +795,59 @@ process.stdin.on('end', () => {
       ].filter(Boolean).join(dotSep);
       return rightParts ? leftParts + sep + rightParts : leftParts;
     };
-    // Narrow terminals: drop the account first, then shorten the bars, then
-    // the reset times.
+    // Narrow terminals: drop the account first, then shorten the bars. When
+    // even that does not fit (a phone over SSH), switch to the narrow layout.
     const line1 = fitLine([
       { account: true, bars: true, resets: true },
       { account: false, bars: true, resets: true },
       { account: false, bars: false, resets: true },
-      { account: false, bars: false, resets: false },
     ].map(line1For));
 
-    // Line 2: dir (+ remote) · git · tokens · cost · cache; the remote goes
-    // first when it doesn't fit.
-    const line2For = (withRemote) => {
-      const dirPart = white(dirname) + (withRemote && remoteLabel ? dotSep + mutedGray(remoteLabel) : '');
-      return [dirPart, gitPart, tokenPart, costPart, cachePart].filter(Boolean).join(dotSep);
-    };
-    const line2Parts = fitLine([line2For(true), line2For(false)]);
     let job = null;
     try { job = require('./jev-codex-jobs').sessionJob(session); } catch (_) {}
     const jobRunning = !!job && (job.status === 'queued' || job.status === 'running');
-    const line3      = codexLine(state, jobRunning);
-    const line4      = codexJobLine(job);
-    const output     = [line1, line2Parts, line3, line4].filter(Boolean).join('\n');
+    const jobParts   = codexJobParts(job);
+
+    let rows;
+    if (line1 !== null) {
+      // Line 2: dir (+ remote) · git · tokens · cost · cache; the remote goes
+      // first when it doesn't fit, then the line wraps.
+      const line2For = (withRemote) => {
+        const dirPart = white(dirname) + (withRemote && remoteLabel ? dotSep + mutedGray(remoteLabel) : '');
+        return [dirPart, gitPart, tokenPart, costPart, cachePart].filter(Boolean).join(dotSep);
+      };
+      const line2 = fitLine([line2For(true), line2For(false)]);
+      const fit = (parts) => (COLS ? flow(parts, COLS) : [parts.filter(Boolean).join(dotSep)]);
+      rows = [
+        line1,
+        ...(line2 !== null ? [line2] : fit([white(dirname), gitPart, tokenPart, costPart, cachePart])),
+        ...fit(codexParts(state, jobRunning)),
+        ...fit(jobParts),
+      ];
+    } else {
+      // Narrow layout, most important first: usage (the rows Claude Code
+      // would otherwise cut off), then model and router, then the project,
+      // then Codex. Segments wrap onto new rows instead of being truncated.
+      // Bars are kept only when they cost no extra row.
+      const usageFor = (bars) => flow([
+        ctxPart(bars),
+        windowPart('5H', fiveHour, false, bars, true) + (Number.isFinite(fiveHour?.used_percentage) ? paceNote : ''),
+        windowPart('7D', sevenDay, true, bars, true),
+      ], COLS);
+      const usageBars = usageFor(3);
+      const usagePlain = usageFor(0);
+      const codexFor = (bars) => flow(codexParts(state, jobRunning, bars), COLS);
+      const codexBars = codexFor(3);
+      const codexPlain = codexFor(0);
+      rows = [
+        ...(usageBars.length <= usagePlain.length ? usageBars : usagePlain),
+        ...flow([softBlue(model) + effort, jevPart], COLS),
+        ...flow([white(dirname), gitCompact, costPart, cacheFor(0)], COLS),
+        ...(codexBars.length <= codexPlain.length ? codexBars : codexPlain),
+        ...flow(jobParts, COLS),
+      ];
+    }
+    const output = rows.filter(Boolean).join('\n');
 
     process.stdout.write(output);
   } catch (_) {
