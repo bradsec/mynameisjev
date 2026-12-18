@@ -103,12 +103,14 @@ function cacheHitRate(data) {
 
 // " ↺ HH:MM" (or " ↺ Day HH:MM") for a reset time in epoch seconds, or ''
 // when the value is missing or implausible.
-function resetSuffix(epochSec, withDay) {
+// short (narrow layout): " ↺20:30", or " ↺Sat" with withDay.
+function resetSuffix(epochSec, withDay, short = false) {
   if (!Number.isFinite(epochSec) || Math.abs(epochSec) > 8.64e12) return '';
   const d = new Date(epochSec * 1000);
   const hm = `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
-  const day = withDay ? `${['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'][d.getDay()]} ` : '';
-  return mutedGray(` ↺ ${day}${hm}`);
+  const dayName = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'][d.getDay()];
+  if (short) return mutedGray(` ↺${withDay ? dayName : hm}`);
+  return mutedGray(` ↺ ${withDay ? `${dayName} ` : ''}${hm}`);
 }
 
 // Hooks never receive prompt_cache, so share when each session's cache goes
@@ -448,7 +450,9 @@ function codexContext(state, session) {
 // Returns the line's segments (joined by " · " on wide terminals, packed into
 // rows on narrow ones), or []. bars: length of the usage bars, 0 for none.
 // ctx: the Codex thread's context (codexContext), shown first when known.
-function codexParts(state, jobRunning, bars = 6, ctx = null) {
+// Narrow layout (compact): no plan, age or transfer note (codexTransferNote),
+// short reset times, or none without resets.
+function codexParts(state, jobRunning, bars = 6, ctx = null, { compact = false, resets = true } = {}) {
   let codex;
   try {
     codex = require('./jev-codex');
@@ -467,20 +471,29 @@ function codexParts(state, jobRunning, bars = 6, ctx = null) {
   const nowSec = Date.now() / 1000;
   // A window whose reset time has passed has started over.
   const pctOf = w => (Number.isFinite(w.resetsAt) && w.resetsAt < nowSec ? 0 : Math.round(w.usedPercent));
-  const parts = [l.planType ? `${label} ${green(l.planType)}` : label];
+  const parts = [l.planType && !compact ? `${label} ${green(l.planType)}` : label];
   if (ctxPart) parts.push(ctxPart);
-  if (l.primary) parts.push(metricBar('5H', pctOf(l.primary), bars) + resetSuffix(l.primary.resetsAt, false));
-  if (l.secondary) parts.push(metricBar('7D', pctOf(l.secondary), bars) + resetSuffix(l.secondary.resetsAt, true));
-  if (l.reachedType || l.ordinaryUsageAllowed === false) parts.push(red('LIMIT REACHED'));
+  const reset = (w, withDay) => (resets ? resetSuffix(w.resetsAt, withDay, compact) : '');
+  if (l.primary) parts.push(metricBar('5H', pctOf(l.primary), bars) + reset(l.primary, false));
+  if (l.secondary) parts.push(metricBar('7D', pctOf(l.secondary), bars) + reset(l.secondary, true));
+  if (l.reachedType || l.ordinaryUsageAllowed === false) parts.push(red(compact ? 'LIMIT' : 'LIMIT REACHED'));
+  if (compact) {
+    // The label and the first window share one segment, so the row reads
+    // "CODEX 5H 100%" rather than "CODEX · 5H 100%".
+    return parts.length > 1 ? [`${parts[0]} ${parts[1]}`, ...parts.slice(2)] : parts;
+  }
   const ageMin = Math.floor((Date.now() - cache.at) / 60000);
   if (ageMin >= (jobRunning ? 2 : 15)) parts.push(mutedGray(`${ageMin}m old`));
   // A recent automatic transfer means Claude is near its limit: keep the
   // command to continue in Codex in view (it is easy to miss as a notice).
-  const last = state?.lastTransfer;
-  if (last && Date.now() - Date.parse(last.at) < 5 * 60 * 60 * 1000) {
-    parts.push(red(`→ codex resume ${last.threadId}`));
-  }
+  const note = codexTransferNote(state);
+  if (note) parts.push(note);
   return parts;
+}
+
+function codexTransferNote(state) {
+  const last = state?.lastTransfer;
+  return last && Date.now() - Date.parse(last.at) < 5 * 60 * 60 * 1000 ? red(`→ codex resume ${last.threadId}`) : '';
 }
 
 // ── Codex task (fourth line) ──────────────────────────────────────────────────
@@ -864,27 +877,48 @@ process.stdin.on('end', () => {
         ...fit(jobParts),
       ];
     } else {
-      // Narrow layout, most important first: usage (the rows Claude Code
-      // would otherwise cut off), then model and router, then the project,
-      // then Codex. Segments wrap onto new rows instead of being truncated.
-      // Bars are kept only when they cost no extra row.
-      const usageFor = (bars) => flow([
+      // Narrow layout (a phone over SSH): a few fixed rows, most important
+      // first, each shortened rather than wrapped, since Claude Code shows
+      // only so many rows. 1: Claude usage, 2: Codex usage, 3: model, router
+      // and project; then a Codex task while one runs or just ended. Each row
+      // takes its first form that fits, else its last, cut with "…". No
+      // bars: the colored percentage says the same, and phone fonts draw the
+      // empty part of a bar as a dark block that reads as a gap.
+      const row = (forms) => {
+        const fits = forms.map((f) => f.filter(Boolean).join(dotSep)).filter(Boolean);
+        if (!fits.length) return '';
+        return fits.find((f) => visibleWidth(f) <= COLS) ?? truncateVisible(fits[fits.length - 1], COLS);
+      };
+      const shortReset = (w, withDay) => resetSuffix(w?.resets_at, withDay, true);
+      const usage = (bars, resets5, resets7) => [
         ctxPart(bars),
-        windowPart('5H', fiveHour, false, bars, true) + (Number.isFinite(fiveHour?.used_percentage) ? paceNote : ''),
-        windowPart('7D', sevenDay, true, bars, true),
-        spendFor(bars),
-      ], COLS);
-      const usageBars = usageFor(3);
-      const usagePlain = usageFor(0);
-      const codexFor = (bars) => flow(codexParts(state, jobRunning, bars, codexCtx), COLS);
-      const codexBars = codexFor(3);
-      const codexPlain = codexFor(0);
+        windowPart('5H', fiveHour, false, bars, false) + (resets5 ? shortReset(fiveHour, false) : '') +
+          (Number.isFinite(fiveHour?.used_percentage) ? paceNote : ''),
+        windowPart('7D', sevenDay, true, bars, false) + (resets7 ? shortReset(sevenDay, true) : ''),
+        spendFor(0),
+      ];
+      const codex = (bars, resets) => codexParts(state, jobRunning, bars, codexCtx, { compact: true, resets });
+      const jevShort = jevPart ? jevPart.replace(/ \x1b\[[0-9;]*m→ [^\x1b]*\x1b\[0m$/, '') : null;
+      // "main ~1 ↑7"; a long branch keeps its start and end.
+      const branch = git && git.branch.length > 18 ? `${git.branch.slice(0, 10)}…${git.branch.slice(-7)}` : git?.branch;
+      const gitShort = git
+        ? [white(branch),
+           git.dirtyCount > 0 ? `${cyan(bold('~'))}${white(String(git.dirtyCount))}` : '',
+           git.unpushed > 0 ? `${cyan(bold('↑'))}${white(String(git.unpushed))}` : '',
+           git.behind > 0 ? `${cyan(bold('↓'))}${white(String(git.behind))}` : ''].filter(Boolean).join(' ')
+        : '';
       rows = [
-        ...(usageBars.length <= usagePlain.length ? usageBars : usagePlain),
-        ...flow([softBlue(model) + effort, jevPart], COLS),
-        ...flow([white(dirname), gitCompact, prPart, costPart, cacheFor(0)], COLS),
-        ...(codexBars.length <= codexPlain.length ? codexBars : codexPlain),
-        ...flow(jobParts, COLS),
+        row([usage(0, true, true), usage(0, true, false), usage(0, false, false)]),
+        row([codex(0, true), codex(0, false)]),
+        row([
+          [softBlue(model) + effort, jevPart, gitShort, prPart, costPart],
+          [softBlue(model) + effort, jevShort, gitShort, costPart],
+          [softBlue(model), jevShort, gitShort, costPart],
+          [softBlue(model), jevShort, gitShort],
+          [softBlue(model), jevShort],
+        ]),
+        row([[codexTransferNote(state)]]),
+        row([jobParts]),
       ];
     }
     const output = rows.filter(Boolean).join('\n');

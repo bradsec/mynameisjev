@@ -161,18 +161,18 @@ neither Jev's status line nor its data recording runs in that project.
 The rest of this section describes Jev's own status line. It follows
 [`NO_COLOR`](https://no-color.org), and on narrow terminals it drops the
 account name first, then shortens the usage bars. On phone-width terminals
-(an SSH app on a phone, for example) it switches to a narrow layout that
-leads with usage and wraps instead of being cut off:
+(an SSH app on a phone, for example) it switches to a short layout: Claude
+usage, Codex usage, then model, router and branch, each on one row that
+shortens itself (reset times, effort and cost go first) instead of wrapping.
+Bars are left out there; the colored percentages carry the same signal:
 
 ```
-CTX █░░ 38% · 5H ██░ 62% ↺ 14:40
-7D █░░ 41% ↺ Tue 02:00
-Opus 5.5 [medium] · JEV ✓ → opus
-simplefw · GIT main ~3 ↑4 · $ 4.20
-CODEX plus · CTX ██░ 41%
-5H ███ 99% ↺ 19:46 · 7D ██░ 70%
-CODEX TASK failed after 1m55s
+CTX 57% · 5H 33% ↺20:30 · 7D 92% ↺Sat
+CODEX 5H 100% ↺19:46 · 7D 72% ↺Fri
+Opus 5.5 · JEV ✓ · main ~1 ↑7 · $ 8.49
 ```
+
+A fourth row appears only while a Codex task runs or just after it ends.
 
 It sizes rows to the `COLUMNS` Claude Code sets, leaving four columns
 spare as Claude Code's docs advise. To set the usable width by hand (for
