@@ -50,7 +50,7 @@ function wrapped(platform, extraEnv, cwd = tmp) {
   // the script runs.
   const { SystemRoot: testRoot, ...rest } = extraEnv || {};
   const env = {
-    HOME: tmp, CLAUDE_CONFIG_DIR: claudeDir, CODEX_HOME: path.join(tmp, 'codex'),
+    HOME: tmp, CLAUDE_CONFIG_DIR: claudeDir, CODEX_HOME: path.join(tmp, 'codex'), COLUMNS: '1000',
     PATH: path.join(tmp, 'empty'), PATHEXT: '.exe',
     ...(process.env.SystemRoot ? { SystemRoot: process.env.SystemRoot } : {}),
     JEV_S2_SYSTEMROOT: testRoot || '',

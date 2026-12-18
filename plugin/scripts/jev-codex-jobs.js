@@ -130,6 +130,22 @@ function sessionJob(sessionId, now = Date.now()) {
   };
 }
 
+// The Codex thread this session's tasks last ran in (tasks resumed with
+// --resume-last share one), with when it was last used: { threadId, at } or
+// null. Unlike sessionJob, finished tasks of any age count.
+function sessionThread(sessionId) {
+  if (!sessionId) return null;
+  let best = null;
+  for (const { jobs } of workspaces()) {
+    for (const job of jobs) {
+      if (!job || job.sessionId !== sessionId || !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(job.threadId || '')) continue;
+      const at = Date.parse(job.updatedAt || job.completedAt || job.startedAt || job.createdAt) || 0;
+      if (!best || at > best.at) best = { threadId: job.threadId, at };
+    }
+  }
+  return best;
+}
+
 function findJob(id) {
   for (const { dir, jobs } of workspaces()) {
     const job = jobs.find((j) => j && j.id === id);
@@ -195,7 +211,7 @@ async function watch(id, { pollMs = WATCH_POLL_MS, chunkBytes = WATCH_CHUNK_BYTE
   }
 }
 
-module.exports = { stateRoots, sessionJob, watch, fmtElapsed, FINISHED_SHOW_MS };
+module.exports = { stateRoots, sessionJob, sessionThread, watch, fmtElapsed, FINISHED_SHOW_MS };
 
 if (require.main === module) {
   const [cmd, id] = process.argv.slice(2);

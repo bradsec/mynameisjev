@@ -15,7 +15,7 @@ fs.mkdirSync(path.join(claudeDir, 'mynameisjev'), { recursive: true });
 // without colors.
 function line1(state, key, input = '{"model":{"display_name":"Opus 5.5"}}') {
   fs.writeFileSync(path.join(claudeDir, 'mynameisjev', 'state.json'), JSON.stringify(state));
-  const env = { ...process.env, CLAUDE_CONFIG_DIR: claudeDir, CODEX_HOME: path.join(tmp, 'codex') };
+  const env = { ...process.env, CLAUDE_CONFIG_DIR: claudeDir, CODEX_HOME: path.join(tmp, 'codex'), COLUMNS: '1000' };
   delete env.OPENROUTER_API_KEY;
   if (key) env.OPENROUTER_API_KEY = key;
   const out = execFileSync(process.execPath, [script], { input, env, cwd: tmp }).toString();
@@ -121,7 +121,7 @@ require(${JSON.stringify(script)});`;
 
 // Line 2 without colors, for a payload in `dir`.
 function line2(dir) {
-  const env = { ...process.env, CLAUDE_CONFIG_DIR: claudeDir, CODEX_HOME: path.join(tmp, 'codex') };
+  const env = { ...process.env, CLAUDE_CONFIG_DIR: claudeDir, CODEX_HOME: path.join(tmp, 'codex'), COLUMNS: '1000' };
   const input = JSON.stringify({ model: { display_name: 'Opus 5.5' }, cwd: dir, workspace: { current_dir: dir, repo: { owner: 'o', name: 'r' } } });
   const out = execFileSync(process.execPath, [script], { input, env, cwd: dir }).toString();
   return out.split('\n')[1].replace(/\x1b\[[0-9;]*m/g, '');
@@ -173,7 +173,7 @@ function render(state, input, extraEnv = {}) {
   fs.writeFileSync(path.join(claudeDir, 'mynameisjev', 'state.json'), JSON.stringify(state));
   const env = { ...process.env, CLAUDE_CONFIG_DIR: claudeDir, CODEX_HOME: path.join(tmp, 'codex'), OPENROUTER_API_KEY: 'k', ...extraEnv };
   delete env.NO_COLOR;
-  delete env.COLUMNS;
+  env.COLUMNS = '1000';
   Object.assign(env, extraEnv);
   return execFileSync(process.execPath, [script], { input: JSON.stringify(input), env, cwd: tmp }).toString();
 }
@@ -203,9 +203,40 @@ test('narrow terminals: account goes first, then bar length, then reset times', 
   const compact = cols(noAccount.length - 1);
   assert.match(compact, /CTX ██░░ 40%/);
   assert.match(compact, /↺/);
-  const tightest = cols(20);
-  assert.doesNotMatch(tightest, /↺/);
-  assert.match(tightest, /5H ███ 95%/);
+});
+
+test('phone-width terminals: usage rows first, every row fits, nothing cut off', () => {
+  const input = { ...busy, effort: { level: 'medium' }, cost: { total_cost_usd: 1.5 } };
+  for (const n of [30, 40, 50]) {
+    const rows = plain(render({ enabled: true }, input, { COLUMNS: String(n) })).split('\n');
+    // Claude Code's docs ask for four columns spare.
+    for (const r of rows) assert.ok([...r].length <= n - 4, `${n}: "${r}" overflows`);
+    const all = rows.join('\n');
+    assert.match(rows[0], /^CTX /, `${n}: usage leads`);
+    assert.match(all, /5H (█*░* )?95%/);
+    assert.match(all, /7D (█*░* )?20%/);
+    assert.match(all, /↺/, `${n}: reset times kept`);
+    assert.match(all, /Opus 5\.5 \[medium\] · JEV on/);
+    assert.match(all, /\$ 1\.50/);
+  }
+  // Bars stay when they cost no extra row.
+  assert.match(plain(render({ enabled: true }, busy, { COLUMNS: '70' })), /^CTX ██?░+ 40%/);
+});
+
+test('gateway spend limit and the open pull request', () => {
+  const input = { ...busy, rate_limits: { ...busy.rate_limits, spend_limit: { used_percentage: 40, used_usd: 20, limit_usd: 50, period: 'daily', resets_at: later } },
+    pr: { number: 12, review_state: 'approved' } };
+  const out = plain(render({ enabled: true }, input));
+  assert.match(out, /SPEND ██░░░░ 40% \$20\/\$50 day ↺ \d\d:\d\d/);
+  assert.match(out, /PR #12 ✓/);
+  const narrow = plain(render({ enabled: true }, input, { COLUMNS: '40' }));
+  assert.match(narrow, /SPEND (█*░* )?40%/);
+  assert.match(plain(render({ enabled: true }, { ...busy, pr: { number: 7, kind: 'mr', review_state: 'draft' } })), /MR !7 draft/);
+});
+
+test('JEV_STATUSLINE_COLUMNS overrides the width', () => {
+  const out = plain(render({ enabled: true }, busy, { COLUMNS: '300', JEV_STATUSLINE_COLUMNS: '40' }));
+  assert.match(out.split('\n')[0], /^CTX /);
 });
 
 test('account info is re-read when ~/.claude.json changes', () => {

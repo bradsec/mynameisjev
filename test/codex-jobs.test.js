@@ -126,7 +126,7 @@ test('status line shows this session\'s running task on its own line', () => {
   fs.writeFileSync(logPath('s1'), `[${ago(1000)}] Running command: npm test\n`);
   writeJobs([{ id: 's1', sessionId: 'sess', status: 'running', phase: 'verifying', pid: process.pid, startedAt: ago(125000), logFile: logPath('s1') }]);
   const script = path.join(__dirname, '..', 'plugin', 'scripts', 'cc-statusline.js');
-  const env = { ...process.env, CLAUDE_CONFIG_DIR: claudeDir, CODEX_HOME: path.join(tmp, 'codex'), NO_COLOR: '1' };
+  const env = { ...process.env, CLAUDE_CONFIG_DIR: claudeDir, CODEX_HOME: path.join(tmp, 'codex'), NO_COLOR: '1', COLUMNS: '1000' };
   const render = (session) => execFileSync(process.execPath, [script], {
     input: JSON.stringify({ model: { display_name: 'Opus 5.5' }, session_id: session }), env, cwd: tmp,
   }).toString();
@@ -147,4 +147,42 @@ test('watch reads a long log in chunks without splitting lines or characters', a
   assert.strictEqual(await jobs.watch('w3', { pollMs: 20, chunkBytes: 7, write: (l) => out.push(l) }), 0);
   assert.strictEqual(out[0], 'Assistant message captured: héllo after chunks.');
   assert.strictEqual(out.length, 2);
+});
+
+test('status line shows the context of this session\'s Codex thread', { skip: process.platform === 'win32' }, () => {
+  // Codex counts as available: plugin installed and enabled, codex on PATH,
+  // and a fresh usage cache so no refresh starts.
+  const companion = path.join(claudeDir, 'plugins', 'cache', 'openai-codex', 'codex', '1.0.0', 'scripts');
+  fs.mkdirSync(companion, { recursive: true });
+  fs.writeFileSync(path.join(companion, 'codex-companion.mjs'), '');
+  fs.writeFileSync(path.join(claudeDir, 'settings.json'), JSON.stringify({ enabledPlugins: { 'codex@openai-codex': true } }));
+  const bin = path.join(tmp, 'bin');
+  fs.mkdirSync(bin, { recursive: true });
+  fs.writeFileSync(path.join(bin, 'codex'), '#!/bin/sh\nexit 1\n', { mode: 0o755 });
+  fs.mkdirSync(path.join(claudeDir, 'mynameisjev'), { recursive: true });
+  const nowSec = Math.floor(Date.now() / 1000);
+  fs.writeFileSync(path.join(claudeDir, 'mynameisjev', 'codex-cache.json'), JSON.stringify({ at: Date.now(), models: [],
+    limits: { planType: 'plus', primary: { usedPercent: 30, resetsAt: nowSec + 3600 }, secondary: { usedPercent: 10, resetsAt: nowSec + 86400 } } }));
+
+  const thread = '0199aaaa-bbbb-cccc-dddd-eeeeffff0000';
+  const day = path.join(tmp, 'codex', 'sessions', '2026', '12', '18');
+  fs.mkdirSync(day, { recursive: true });
+  const tokenCount = (total) => JSON.stringify({ type: 'event_msg', payload: { type: 'token_count',
+    info: { total_token_usage: { total_tokens: total * 3 }, last_token_usage: { total_tokens: total }, model_context_window: 212000 } } });
+  // 112k of a 212k window, less Codex's 12k baseline on both: 50%.
+  fs.writeFileSync(path.join(day, `rollout-2026-12-18T10-00-00-${thread}.jsonl`), `${tokenCount(40000)}\n${tokenCount(112000)}\n`);
+  writeJobs([{ id: 'x1', sessionId: 'ctx', threadId: thread, status: 'completed', startedAt: ago(3600000), completedAt: ago(3500000) }]);
+
+  const script = path.join(__dirname, '..', 'plugin', 'scripts', 'cc-statusline.js');
+  const env = { ...process.env, CLAUDE_CONFIG_DIR: claudeDir, CODEX_HOME: path.join(tmp, 'codex'), NO_COLOR: '1',
+    PATH: `${bin}${path.delimiter}${process.env.PATH}` };
+  const render = (session, cols) => execFileSync(process.execPath, [script], {
+    input: JSON.stringify({ model: { display_name: 'Opus 5.5' }, session_id: session }), env: { ...env, COLUMNS: String(cols) }, cwd: tmp,
+  }).toString();
+  assert.match(render('ctx', 1000), /^CODEX plus · CTX ████░░░░ 50% · 5H ██░░░░ 30%/m);
+  assert.match(render('ctx', 40), /^CODEX plus · CTX (█*░* )?50%/m);
+  assert.doesNotMatch(render('other', 1000), /CODEX plus · CTX/);
+  // The rollout grows: the next render reads the new count.
+  fs.appendFileSync(path.join(day, `rollout-2026-12-18T10-00-00-${thread}.jsonl`), `${tokenCount(192000)}\n`);
+  assert.match(render('ctx', 1000), /CTX ███████░ 90%/);
 });
