@@ -409,9 +409,46 @@ function routeSuffix(route) {
 // frequent status line runs start at most one). Returns '' when unavailable.
 // jobRunning: a Codex task of this session is running, so usage is refreshed
 // every minute instead of every five.
+// How full the context window is of the Codex thread this session last
+// used: its companion tasks' thread, or the thread an automatic transfer
+// started, whichever is newer. { usedPercent, tokens, window } or null.
+// The thread's rollout file is looked up once and remembered; a thread with
+// no rollout yet is looked up again after a minute.
+const CODEX_CONTEXT_RETRY_MS = 60 * 1000;
+
+function codexContext(state, session) {
+  if (!session) return null;
+  let thread = null;
+  try { thread = require('./jev-codex-jobs').sessionThread(session); } catch (_) {}
+  const t = state?.lastTransfer;
+  if (t?.session === session && t.threadId && !(thread && thread.at >= Date.parse(t.at))) {
+    thread = { threadId: t.threadId, at: Date.parse(t.at) };
+  }
+  if (!thread) return null;
+  const ledger = require('./jev-handoff-ledger');
+  const st = require('./jev-state');
+  let cacheFile = null;
+  let cached = null;
+  try {
+    cacheFile = st.dataFile('codex-context.json');
+    cached = JSON.parse(fs.readFileSync(cacheFile, 'utf8'));
+  } catch (_) {}
+  let file = cached?.threadId === thread.threadId ? cached.file : undefined;
+  if (file && !fs.existsSync(file)) file = undefined;
+  if (file === null && !(Date.now() - cached.at < CODEX_CONTEXT_RETRY_MS)) file = undefined;
+  if (file === undefined) {
+    file = ledger.rolloutFile(thread.threadId);
+    if (cacheFile) {
+      try { st.writeFileAtomic(cacheFile, JSON.stringify({ threadId: thread.threadId, file, at: Date.now() })); } catch (_) {}
+    }
+  }
+  return file ? ledger.codexContextFrom(file) : null;
+}
+
 // Returns the line's segments (joined by " · " on wide terminals, packed into
 // rows on narrow ones), or []. bars: length of the usage bars, 0 for none.
-function codexParts(state, jobRunning, bars = 6) {
+// ctx: the Codex thread's context (codexContext), shown first when known.
+function codexParts(state, jobRunning, bars = 6, ctx = null) {
   let codex;
   try {
     codex = require('./jev-codex');
@@ -422,14 +459,16 @@ function codexParts(state, jobRunning, bars = 6) {
   const cache = codex.readCache();
   codex.refreshInBackgroundIfStale(cache, jobRunning ? codex.ACTIVE_MAX_AGE_MS : codex.CACHE_MAX_AGE_MS);
   const label = cyan(bold('CODEX'));
-  if (cache?.error) return [`${label} ${mutedGray(`usage unavailable: ${cache.error}`)}`];
-  if (!cache?.limits) return [`${label} ${mutedGray('usage loading…')}`];
+  const ctxPart = ctx ? metricBar('CTX', Math.round(ctx.usedPercent), bars ? bars + 2 : 0) : '';
+  if (cache?.error) return [`${label} ${mutedGray(`usage unavailable: ${cache.error}`)}`, ctxPart].filter(Boolean);
+  if (!cache?.limits) return [`${label} ${mutedGray('usage loading…')}`, ctxPart].filter(Boolean);
 
   const l = cache.limits;
   const nowSec = Date.now() / 1000;
   // A window whose reset time has passed has started over.
   const pctOf = w => (Number.isFinite(w.resetsAt) && w.resetsAt < nowSec ? 0 : Math.round(w.usedPercent));
   const parts = [l.planType ? `${label} ${green(l.planType)}` : label];
+  if (ctxPart) parts.push(ctxPart);
   if (l.primary) parts.push(metricBar('5H', pctOf(l.primary), bars) + resetSuffix(l.primary.resetsAt, false));
   if (l.secondary) parts.push(metricBar('7D', pctOf(l.secondary), bars) + resetSuffix(l.secondary.resetsAt, true));
   if (l.reachedType || l.ordinaryUsageAllowed === false) parts.push(red('LIMIT REACHED'));
@@ -805,6 +844,8 @@ process.stdin.on('end', () => {
     try { job = require('./jev-codex-jobs').sessionJob(session); } catch (_) {}
     const jobRunning = !!job && (job.status === 'queued' || job.status === 'running');
     const jobParts   = codexJobParts(job);
+    let codexCtx = null;
+    try { codexCtx = codexContext(state, session); } catch (_) {}
 
     let rows;
     if (line1 !== null) {
@@ -819,7 +860,7 @@ process.stdin.on('end', () => {
       rows = [
         line1,
         ...(line2 !== null ? [line2] : fit([white(dirname), gitPart, prPart, tokenPart, costPart, cachePart])),
-        ...fit(codexParts(state, jobRunning)),
+        ...fit(codexParts(state, jobRunning, 6, codexCtx)),
         ...fit(jobParts),
       ];
     } else {
@@ -835,7 +876,7 @@ process.stdin.on('end', () => {
       ], COLS);
       const usageBars = usageFor(3);
       const usagePlain = usageFor(0);
-      const codexFor = (bars) => flow(codexParts(state, jobRunning, bars), COLS);
+      const codexFor = (bars) => flow(codexParts(state, jobRunning, bars, codexCtx), COLS);
       const codexBars = codexFor(3);
       const codexPlain = codexFor(0);
       rows = [

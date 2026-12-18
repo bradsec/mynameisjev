@@ -30,7 +30,9 @@ function claudeUsage(text) {
   return totals;
 }
 
-function codexUsage(threadId) {
+// The thread's rollout file (<CODEX_HOME>/sessions/YYYY/MM/DD/*-<id>.jsonl),
+// newest days first, or null.
+function rolloutFile(threadId) {
   if (!UUID.test(threadId || '')) return null;
   const root = path.join(st.codexHome, 'sessions');
   let years;
@@ -49,29 +51,75 @@ function codexUsage(threadId) {
         let names;
         try { names = fs.readdirSync(dir).filter((name) => name.endsWith(`-${threadId}.jsonl`)); } catch (_) { continue; }
         for (const name of names) {
-          let data;
           try {
             const file = fs.realpathSync(path.join(dir, name));
-            if (!file.startsWith(fs.realpathSync(root) + path.sep)) continue;
-            data = tail(file);
-          } catch (_) { continue; }
-          let usage = null;
-          let model = null;
-          for (const line of data.text.split('\n')) {
-            if (!line.startsWith('{')) continue;
-            let event;
-            try { event = JSON.parse(line); } catch (_) { continue; }
-            if (event.type === 'turn_context' && typeof event.payload?.model === 'string') model = event.payload.model;
-            if (event.type === 'event_msg' && event.payload?.type === 'token_count') {
-              const u = event.payload.info?.total_token_usage;
-              usage = u && ['input_tokens', 'cached_input_tokens', 'output_tokens', 'reasoning_output_tokens'].every((key) => Number.isFinite(u[key]) && u[key] >= 0)
-                ? { input: u.input_tokens, cacheRead: u.cached_input_tokens, output: u.output_tokens, reasoningOutput: u.reasoning_output_tokens } : null;
-            }
-          }
-          if (usage) return { model: model || 'unknown', ...usage };
+            if (file.startsWith(fs.realpathSync(root) + path.sep)) return file;
+          } catch (_) {}
         }
       }
     }
+  }
+  return null;
+}
+
+function codexUsage(threadId) {
+  const file = rolloutFile(threadId);
+  if (!file) return null;
+  let data;
+  try { data = tail(file); } catch (_) { return null; }
+  let usage = null;
+  let model = null;
+  for (const line of data.text.split('\n')) {
+    if (!line.startsWith('{')) continue;
+    let event;
+    try { event = JSON.parse(line); } catch (_) { continue; }
+    if (event.type === 'turn_context' && typeof event.payload?.model === 'string') model = event.payload.model;
+    if (event.type === 'event_msg' && event.payload?.type === 'token_count') {
+      const u = event.payload.info?.total_token_usage;
+      usage = u && ['input_tokens', 'cached_input_tokens', 'output_tokens', 'reasoning_output_tokens'].every((key) => Number.isFinite(u[key]) && u[key] >= 0)
+        ? { input: u.input_tokens, cacheRead: u.cached_input_tokens, output: u.output_tokens, reasoningOutput: u.reasoning_output_tokens } : null;
+    }
+  }
+  return usage ? { model: model || 'unknown', ...usage } : null;
+}
+
+// Tokens Codex counts as always in context (system prompt, tools); its own
+// TUI leaves them out of the context percentage, and so does this.
+const CODEX_BASELINE_TOKENS = 12000;
+const CONTEXT_TAIL_BYTES = 256 * 1024;
+
+// How full the thread's context window is, from the last token_count event
+// in its rollout: { usedPercent, tokens, window } or null. Reads only the
+// file's tail, since the status line calls it.
+function codexContextFrom(file) {
+  let text;
+  let fd;
+  try {
+    fd = fs.openSync(file, 'r');
+    const size = fs.fstatSync(fd).size;
+    const length = Math.min(size, CONTEXT_TAIL_BYTES);
+    const buf = Buffer.alloc(length);
+    fs.readSync(fd, buf, 0, length, size - length);
+    text = buf.toString('utf8');
+  } catch (_) {
+    return null;
+  } finally {
+    if (fd !== undefined) fs.closeSync(fd);
+  }
+  const lines = text.split('\n');
+  for (let i = lines.length - 1; i >= 0; i--) {
+    const line = lines[i];
+    if (!line.startsWith('{') || !line.includes('"token_count"')) continue;
+    let event;
+    try { event = JSON.parse(line); } catch (_) { continue; }
+    if (event.type !== 'event_msg' || event.payload?.type !== 'token_count') continue;
+    const info = event.payload.info;
+    const tokens = info?.last_token_usage?.total_tokens;
+    const window = info?.model_context_window;
+    if (!Number.isFinite(tokens) || !Number.isFinite(window) || window <= CODEX_BASELINE_TOKENS) return null;
+    const effective = window - CODEX_BASELINE_TOKENS;
+    const used = Math.max(0, tokens - CODEX_BASELINE_TOKENS);
+    return { usedPercent: Math.min(100, (used / effective) * 100), tokens, window };
   }
   return null;
 }
@@ -242,7 +290,7 @@ function finish(state, hookInput) {
   session.totals = { models, claude, measured, unknown };
 }
 
-module.exports = { codexUsage, claudeUsage, register, finish, settle };
+module.exports = { codexUsage, rolloutFile, codexContextFrom, claudeUsage, register, finish, settle };
 
 if (require.main === module) {
   let input = '';

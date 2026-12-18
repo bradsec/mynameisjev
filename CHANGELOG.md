@@ -9,6 +9,9 @@
   rows instead of being cut off; bars stay only when they cost no extra row.
 - The status line leaves four columns spare, as Claude Code's docs advise,
   and takes `JEV_STATUSLINE_COLUMNS` to set the usable width by hand.
+- The Codex row shows how full the context window is of the Codex thread
+  this session last used (its companion tasks, or an automatic transfer),
+  read from Codex's local session log the way Codex's own display counts it.
 - The status line shows a gateway spend limit (`SPEND`) next to the usage
   bars, and the branch's open pull request with its review state.
 

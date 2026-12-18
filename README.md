@@ -169,8 +169,8 @@ CTX █░░ 38% · 5H ██░ 62% ↺ 14:40
 7D █░░ 41% ↺ Tue 02:00
 Opus 5.5 [medium] · JEV ✓ → opus
 simplefw · GIT main ~3 ↑4 · $ 4.20
-CODEX plus · 5H ███ 99% ↺ 19:46
-7D ██░ 70% ↺ Fri 09:00
+CODEX plus · CTX ██░ 41%
+5H ███ 99% ↺ 19:46 · 7D ██░ 70%
 CODEX TASK failed after 1m55s
 ```
 
@@ -178,6 +178,11 @@ It sizes rows to the `COLUMNS` Claude Code sets, leaving four columns
 spare as Claude Code's docs advise. To set the usable width by hand (for
 example when you add `padding` to the `statusLine` setting), set
 `JEV_STATUSLINE_COLUMNS` in the `env` of your settings.
+
+Once this session has run a Codex task (or transferred to Codex), the
+Codex row also shows `CTX`: how full that Codex thread's context window is,
+read from Codex's local session log and counted as Codex's own display
+counts it.
 
 With a gateway spend limit it adds `SPEND` (percent, dollars, period and
 reset) next to the usage bars, and while the branch has an open pull
