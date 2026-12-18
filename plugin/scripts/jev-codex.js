@@ -37,19 +37,19 @@ const LOCK_MAX_AGE_MS = 30 * 1000;
 const DEFAULT_TIERS = {
   tiny: { model: 'gpt-6-luna', effort: 'low' },
   everyday: { model: 'gpt-6.2-sol', effort: 'medium' },
-  large: { model: 'gpt-6.2-astra', effort: 'medium' },
-  hardest: { model: 'gpt-6.2-astra', effort: 'high' },
+  large: { model: 'gpt-6.3-astra', effort: 'medium' },
+  hardest: { model: 'gpt-6.3-astra', effort: 'high' },
 };
 const TASK_EFFORTS = ['none', 'minimal', 'low', 'medium', 'high', 'xhigh'];
-// Models that draw down Codex usage fastest. Jev routes to them only when the
-// user asks: a +codex prefix, or a tier set with /mynameisjev:codex set.
 // Seed only: with a model list, the frontier models found there count.
-const PREMIUM_MODELS = new Set(['gpt-6.2-astra']);
+const PREMIUM_MODELS = new Set(['gpt-6.3-astra']);
 
 // How autoTiers reads Codex's model descriptions ("Fast and affordable model
 // for easier tasks.", "Frontier intelligence for the most demanding work.").
 // Codex lists the newest models first, so the first match is the newest.
 const OLD_MODEL = /\b(older|previous|legacy|deprecated)\b/i;
+const EVERYDAY_MODEL = /\b(everyday|go-to)\b/i;
+const TINY_MODEL = /\b(affordable|cheap|lightweight|easier)\b/i;
 const FAST_MODEL = /\b(fast|affordable|cheap|lightweight)\b/i;
 const FRONTIER_MODEL = /\b(frontier|most capable|most intelligent|most demanding|flagship)\b/i;
 const MAX_UPGRADE_HOPS = 5;
@@ -240,19 +240,19 @@ function upgraded(id, models) {
   return id;
 }
 
-// Each tier's model and effort for Codex's current model list, before user
-// overrides: tiny takes the newest fast model excluding Codex's default,
-// everyday takes the default, and large and hardest the newest frontier
-// model. A tier no description fits
-// keeps its seed model, following any upgrade Codex lists for it. With no
-// list this is DEFAULT_TIERS.
+// Before user overrides, fall back to each seed and its listed upgrades
+// when Codex's descriptions don't identify a match.
 function autoTiers(cache) {
   const models = listedModels(cache);
-  const def = models.find((m) => m.isDefault);
+  const premium = premiumModels(cache);
+  const regular = models.filter((m) => !premium.has(m.id));
+  const def = regular.find((m) => m.isDefault);
+  const everyday = def ? def.id : newest(regular, EVERYDAY_MODEL) || upgraded(DEFAULT_TIERS.everyday.model, models);
+  const tiny = regular.filter((m) => !m.isDefault && m.id !== everyday);
   const frontier = newest(models, FRONTIER_MODEL);
   const found = {
-    tiny: newest(models.filter((m) => !m.isDefault), FAST_MODEL),
-    everyday: def ? def.id : null,
+    tiny: newest(tiny, TINY_MODEL) || newest(tiny, FAST_MODEL),
+    everyday,
     large: frontier,
     hardest: frontier,
   };
@@ -275,15 +275,13 @@ function premiumModels(cache) {
 // autoTiers. A model missing from Codex's current list is dropped so Codex
 // uses its own default instead of failing on an unknown model, and so is an
 // effort the model does not list as supported.
-// explicit: the user asked for this tier, so its premium model stands.
-// Otherwise a premium model gives way to the everyday tier's model,
-// keeping this tier's effort.
+// Automatic frontier routing uses low effort unless the user sets a model or effort.
 function tierChoice(tier, overrides, cache, explicit = false) {
   const auto = autoTiers(cache);
   const override = (overrides && overrides[tier]) || {};
   const choice = { ...auto[tier], ...override };
-  if (!explicit && !override.model && premiumModels(cache).has(choice.model) && tier !== 'everyday') {
-    choice.model = { ...auto.everyday, ...((overrides && overrides.everyday) || {}) }.model;
+  if (!explicit && !override.model && !override.effort && (tier === 'large' || tier === 'hardest') && premiumModels(cache).has(choice.model)) {
+    choice.effort = 'low';
   }
   const models = listedModels(cache);
   if (models.length > 0 && !models.some((m) => m.id === choice.model)) choice.model = null;

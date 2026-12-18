@@ -76,21 +76,42 @@ test('Codex is unavailable without the codex plugin', () => {
 });
 
 test('tier choice: defaults, overrides, unknown models dropped', () => {
-  const cache = { models: [{ id: 'gpt-6.2-astra' }, { id: 'gpt-6-luna' }] };
+  const cache = { models: [{ id: 'gpt-6.3-astra' }, { id: 'gpt-6-luna' }] };
   assert.deepStrictEqual(codex.tierChoice('tiny', {}, cache), { model: 'gpt-6-luna', effort: 'low' });
-  assert.deepStrictEqual(codex.tierChoice('large', { large: { effort: 'high' } }, cache, true), { model: 'gpt-6.2-astra', effort: 'high' });
+  assert.deepStrictEqual(codex.tierChoice('large', { large: { effort: 'high' } }, cache, true), { model: 'gpt-6.3-astra', effort: 'high' });
   assert.strictEqual(codex.tierChoice('everyday', {}, cache).model, null, 'gpt-6.2-sol is not in this list');
   assert.strictEqual(codex.DEFAULT_TIERS.everyday.model, 'gpt-6.2-sol');
   assert.strictEqual(codex.tierChoice('tiny', { tiny: { effort: 'max' } }, cache).effort, null, 'task effort must be none..xhigh');
 });
 
-test('tier choice: unasked routing stays off gpt-6.2-astra unless the user picked it', () => {
-  const cache = { models: [{ id: 'gpt-6.2-astra' }, { id: 'gpt-6.2-sol' }] };
-  assert.deepStrictEqual(codex.tierChoice('large', {}, cache), { model: 'gpt-6.2-sol', effort: 'medium' });
-  assert.deepStrictEqual(codex.tierChoice('hardest', {}, cache), { model: 'gpt-6.2-sol', effort: 'high' });
-  assert.deepStrictEqual(codex.tierChoice('hardest', {}, cache, true), { model: 'gpt-6.2-astra', effort: 'high' });
-  assert.strictEqual(codex.tierChoice('large', { large: { model: 'gpt-6.2-astra' } }, cache).model, 'gpt-6.2-astra', 'set with /mynameisjev:codex set');
-  assert.strictEqual(codex.tierChoice('large', { everyday: { model: 'gpt-6-luna' } }, cache).model, null, 'falls back to the everyday choice, here unlisted');
+test('tier choice: Codex 0.178 defaults to the frontier model', () => {
+  const models = [
+    { id: 'gpt-6.3-astra', description: 'Our most capable and intuitive model.', isDefault: true },
+    { id: 'gpt-6.2-astra', description: 'Previous generation model for complex coding and professional work.' },
+    { id: 'gpt-6.2-sol', description: 'Fast, go-to model for coding and everyday work.' },
+    { id: 'gpt-6.1-terra', description: 'Efficient model that excels at visual understanding and computer use.' },
+    { id: 'gpt-6.1-sol', description: 'Previous generation model for coding and everyday work.' },
+    { id: 'gpt-6-astra', description: 'Previous generation model for complex coding and professional work.' },
+    { id: 'gpt-6-sol', description: 'Legacy model for coding and everyday work.' },
+    { id: 'gpt-6-luna', description: 'Fast and affordable model for easier tasks.' },
+    { id: 'gpt-5.6-luna', description: 'Legacy fast model for simpler tasks.' },
+  ];
+  const cache = { models: models.map((m) => ({
+    ...m, efforts: ['low', 'medium', 'high', 'xhigh', 'max', ...(m.id.endsWith('luna') ? [] : ['ultra'])],
+  })) };
+  for (const explicit of [false, true]) {
+    assert.deepStrictEqual(codex.tierChoice('tiny', {}, cache, explicit), { model: 'gpt-6-luna', effort: 'low' });
+    assert.deepStrictEqual(codex.tierChoice('everyday', {}, cache, explicit), { model: 'gpt-6.2-sol', effort: 'medium' });
+    assert.deepStrictEqual(codex.tierChoice('large', {}, cache, explicit), { model: 'gpt-6.3-astra', effort: explicit ? 'medium' : 'low' });
+    assert.deepStrictEqual(codex.tierChoice('hardest', {}, cache, explicit), { model: 'gpt-6.3-astra', effort: explicit ? 'high' : 'low' });
+  }
+});
+
+test('tier choice: saved model and effort override unasked routing', () => {
+  const cache = { models: [{ id: 'gpt-6.3-astra' }, { id: 'gpt-6.2-sol' }] };
+  assert.deepStrictEqual(codex.tierChoice('large', { large: { model: 'gpt-6.3-astra' } }, cache), { model: 'gpt-6.3-astra', effort: 'medium' });
+  assert.deepStrictEqual(codex.tierChoice('hardest', { hardest: { effort: 'medium' } }, cache), { model: 'gpt-6.3-astra', effort: 'medium' });
+  assert.strictEqual(codex.tierChoice('large', { large: { model: 'gpt-6-luna' } }, cache).model, null);
 });
 
 // Codex's model/list as of 0.164.0, in its own order (newest first).
@@ -137,7 +158,7 @@ test('auto tiers: a new generation is picked up from the descriptions, older one
   assert.deepStrictEqual(codex.tierChoice('tiny', {}, cache), { model: 'gpt-7-luna', effort: 'low' });
   assert.deepStrictEqual(codex.tierChoice('everyday', {}, cache), { model: 'gpt-7-sol', effort: 'medium' });
   assert.strictEqual(codex.tierChoice('hardest', {}, cache, true).model, 'gpt-7-astra');
-  assert.strictEqual(codex.tierChoice('hardest', {}, cache).model, 'gpt-7-sol', 'the new frontier model counts as premium');
+  assert.deepStrictEqual(codex.tierChoice('hardest', {}, cache), { model: 'gpt-7-astra', effort: 'low' }, 'the new frontier model counts as premium');
   assert.strictEqual(codex.tierChoice('tiny', { tiny: { model: 'gpt-6-luna' } }, cache).model, 'gpt-6-luna', 'a user override still wins');
 });
 

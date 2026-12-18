@@ -44,7 +44,7 @@ test('reads pinned models from plugin source', () => {
   const root = path.join(__dirname, '..', 'plugin', 'scripts');
   assert.equal(parseJevModel(fs.readFileSync(path.join(root, 'jev-api.js'), 'utf8')), 'typesafe/jev-1.14');
   assert.deepEqual(parseCodexModels(fs.readFileSync(path.join(root, 'jev-codex.js'), 'utf8')),
-    ['gpt-6-luna', 'gpt-6.2-astra', 'gpt-6.2-sol']);
+    ['gpt-6-luna', 'gpt-6.2-sol', 'gpt-6.3-astra']);
 });
 
 test('reports no drift when sources match baseline', () => {

@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- Jev keeps tiny and everyday tasks on Luna and Sol when Codex defaults to
+  Astra. Automatic large and hardest tasks use Astra at low effort. Asking
+  for either size raises effort to medium or high, respectively.
+
 ## 0.3.41
 
 - The weekly drift check closes its open `drift` issue when a run finds no

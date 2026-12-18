@@ -413,28 +413,28 @@ through its `codex:codex-rescue` agent, which itself runs on Claude.
 
 Jev picks the Codex model for each size from Codex's own model list, which
 it refreshes every 5 minutes, so new Codex models need no Jev update. It reads
-each model's description: tiny gets the newest fast model except Codex's
-default, everyday the model Codex marks as default, large and hardest the
-newest frontier model. Models
-described as older or previous generation are skipped. A size no description
-fits keeps the model below, moved to its replacement when Codex lists one.
+each model's description. Everyday uses Codex's default unless it's a
+frontier model, then looks for the newest everyday or go-to model. Tiny
+prefers affordable models, then fast ones, excluding the default, everyday
+pick and frontier models. Large and hardest use the newest frontier model.
+Jev skips older generations when matching descriptions and follows listed
+upgrades when falling back to a built-in model.
 Jev tells you once when a size moves to another model. Models you set with
-`/mynameisjev:codex set` always win; `/mynameisjev:codex show` lists the
+`/mynameisjev:codex set` always win. `/mynameisjev:codex show` lists the
 current picks.
 
-With Codex's list as of November 2026 the picks are:
+With Codex's list as of December 2026 the picks are:
 
-| Size | Codex model | With `+codex:<size>` | Effort |
-| --- | --- | --- | --- |
-| tiny | `gpt-6-luna` | `gpt-6-luna` | low |
-| everyday | `gpt-6.2-sol` | `gpt-6.2-sol` | medium |
-| large | `gpt-6.2-sol` | `gpt-6.2-astra` | medium |
-| hardest | `gpt-6.2-sol` | `gpt-6.2-astra` | high |
+| Size | Automatic routing | With `+codex:<size>` |
+| --- | --- | --- |
+| tiny | `gpt-6-luna` low | `gpt-6-luna` low |
+| everyday | `gpt-6.2-sol` medium | `gpt-6.2-sol` medium |
+| large | `gpt-6.3-astra` low | `gpt-6.3-astra` medium |
+| hardest | `gpt-6.3-astra` low | `gpt-6.3-astra` high |
 
-Frontier models such as `gpt-6.2-astra` use Codex quota fastest. Jev selects
-them only when you ask with `+astra`, `+codex:astra`, `+codex:large`,
-`+codex:hardest`, a plain-language request such as "have Astra do it", or a
-tier set to one with `/mynameisjev:codex set`. `+astra` uses the current
+Jev automatically routes large and hardest tasks to the frontier model at
+low effort. Asking with `+codex:large` raises effort to medium and
+`+codex:hardest` raises it to high. `+astra` uses the current
 frontier model for the hardest tier, regardless of saved tier overrides.
 If Codex is unavailable, Jev reports that and keeps the work in Claude.
 If Codex's model list has no frontier model, Jev says so and the work runs
