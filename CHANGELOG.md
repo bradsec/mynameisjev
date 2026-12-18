@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.3.45
+
+- CI tests on Node 22 and 26 (the current LTS) instead of 22 and 24. The
+  release, validate and drift jobs run on Node 26. Jev still supports
+  Node 22 and later.
+
 ## 0.3.44
 
 - The phone-width status line is now at most three rows (four while a Codex

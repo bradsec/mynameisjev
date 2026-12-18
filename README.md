@@ -782,7 +782,7 @@ claude plugin validate plugin # plugin manifest
 To try local changes: `/plugin marketplace add /path/to/mynameisjev`, then
 install `mynameisjev@mynameisjev`.
 
-CI runs the tests on Linux, macOS and Windows with Node 22 and 24, and
+CI runs the tests on Linux, macOS and Windows with Node 22 and 26, and
 validates the manifests.
 
 To release:
