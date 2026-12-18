@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.3.43
 
 - The status line fits phone-width terminals (an iPhone over SSH, for
   example). When even its compact first line is too wide, it switches to a
