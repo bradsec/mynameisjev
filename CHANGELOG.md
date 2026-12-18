@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.3.42
 
 - Jev keeps tiny and everyday tasks on Luna and Sol when Codex defaults to
   Astra. Automatic large and hardest tasks use Astra at low effort. Asking
