@@ -174,9 +174,15 @@ CODEX plus · 5H ███ 99% ↺ 19:46
 CODEX TASK failed after 1m55s
 ```
 
-The width comes from the `COLUMNS` Claude Code sets, else the terminal
-itself; set `JEV_STATUSLINE_COLUMNS` in the `env` of your settings to
-override it.
+It sizes rows to the `COLUMNS` Claude Code sets, leaving four columns
+spare as Claude Code's docs advise. To set the usable width by hand (for
+example when you add `padding` to the `statusLine` setting), set
+`JEV_STATUSLINE_COLUMNS` in the `env` of your settings.
+
+With a gateway spend limit it adds `SPEND` (percent, dollars, period and
+reset) next to the usage bars, and while the branch has an open pull
+request, `PR #12` with its review state: `✓` approved, `±` changes
+requested, `…` pending, `draft`.
 
 Line 1 shows the router's state next to the model:
 

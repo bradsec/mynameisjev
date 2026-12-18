@@ -209,8 +209,8 @@ test('phone-width terminals: usage rows first, every row fits, nothing cut off',
   const input = { ...busy, effort: { level: 'medium' }, cost: { total_cost_usd: 1.5 } };
   for (const n of [30, 40, 50]) {
     const rows = plain(render({ enabled: true }, input, { COLUMNS: String(n) })).split('\n');
-    // Claude Code indents each row by two columns.
-    for (const r of rows) assert.ok([...r].length <= n - 2, `${n}: "${r}" overflows`);
+    // Claude Code's docs ask for four columns spare.
+    for (const r of rows) assert.ok([...r].length <= n - 4, `${n}: "${r}" overflows`);
     const all = rows.join('\n');
     assert.match(rows[0], /^CTX /, `${n}: usage leads`);
     assert.match(all, /5H (█*░* )?95%/);
@@ -220,7 +220,18 @@ test('phone-width terminals: usage rows first, every row fits, nothing cut off',
     assert.match(all, /\$ 1\.50/);
   }
   // Bars stay when they cost no extra row.
-  assert.match(plain(render({ enabled: true }, busy, { COLUMNS: '60' })), /^CTX ██?░+ 40%/);
+  assert.match(plain(render({ enabled: true }, busy, { COLUMNS: '70' })), /^CTX ██?░+ 40%/);
+});
+
+test('gateway spend limit and the open pull request', () => {
+  const input = { ...busy, rate_limits: { ...busy.rate_limits, spend_limit: { used_percentage: 40, used_usd: 20, limit_usd: 50, period: 'daily', resets_at: later } },
+    pr: { number: 12, review_state: 'approved' } };
+  const out = plain(render({ enabled: true }, input));
+  assert.match(out, /SPEND ██░░░░ 40% \$20\/\$50 day ↺ \d\d:\d\d/);
+  assert.match(out, /PR #12 ✓/);
+  const narrow = plain(render({ enabled: true }, input, { COLUMNS: '40' }));
+  assert.match(narrow, /SPEND (█*░* )?40%/);
+  assert.match(plain(render({ enabled: true }, { ...busy, pr: { number: 7, kind: 'mr', review_state: 'draft' } })), /MR !7 draft/);
 });
 
 test('JEV_STATUSLINE_COLUMNS overrides the width', () => {

@@ -7,9 +7,10 @@
   narrow layout: context, 5h and 7d usage with reset times come first, then
   the model and router, the project, and Codex usage. Segments wrap onto new
   rows instead of being cut off; bars stay only when they cost no extra row.
-- The status line allows for the two columns Claude Code indents it by, reads
-  the terminal's width itself when `COLUMNS` is not set, and takes
-  `JEV_STATUSLINE_COLUMNS` to set the width by hand.
+- The status line leaves four columns spare, as Claude Code's docs advise,
+  and takes `JEV_STATUSLINE_COLUMNS` to set the usable width by hand.
+- The status line shows a gateway spend limit (`SPEND`) next to the usage
+  bars, and the branch's open pull request with its review state.
 
 ## 0.3.42
 

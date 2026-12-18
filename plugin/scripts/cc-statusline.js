@@ -300,40 +300,18 @@ function visibleWidth(text) {
   return [...text.replace(/\x1b\[[0-9;]*m/g, '')].length;
 }
 
-// Columns Claude Code itself takes from each status line row: it indents the
-// line by two and truncates what overflows with "…".
-const STATUS_MARGIN = 2;
+// Columns to leave free on each row. Claude Code indents the status line and
+// cuts off what overflows; its docs ask for at least four columns spare.
+const STATUS_MARGIN = 4;
 
 // Usable width of a status line row, or null when unknown (no limit).
-// JEV_STATUSLINE_COLUMNS overrides; then the COLUMNS Claude Code sets; then
-// the size of the controlling terminal, read directly since stdout is a pipe.
+// JEV_STATUSLINE_COLUMNS overrides the COLUMNS Claude Code sets (raise the
+// margin by hand when statusLine.padding is set: twice the padding).
 function statusColumns() {
   let cols = parseInt(process.env.JEV_STATUSLINE_COLUMNS, 10);
-  if (!(cols > 0)) cols = parseInt(process.env.COLUMNS, 10);
-  if (!(cols > 0)) cols = ttyColumns();
+  if (cols > 0) return Math.max(10, cols);
+  cols = parseInt(process.env.COLUMNS, 10);
   return cols > 0 ? Math.max(10, cols - STATUS_MARGIN) : null;
-}
-
-function ttyColumns() {
-  if (process.platform === 'win32') return null;
-  let fd;
-  try {
-    fd = fs.openSync('/dev/tty', fs.constants.O_RDONLY | fs.constants.O_NOCTTY | fs.constants.O_NONBLOCK);
-    const size = [];
-    const tty = require('tty');
-    if (!tty.isatty(fd)) return null;
-    // getWindowSize is on the native TTY handle that tty.WriteStream wraps.
-    const stream = new tty.WriteStream(fd);
-    stream.on('error', () => {});
-    stream._handle?.getWindowSize?.(size);
-    fd = null; // the stream owns it now
-    stream.destroy();
-    return size[0] > 0 ? size[0] : null;
-  } catch (_) {
-    return null;
-  } finally {
-    if (fd != null) try { fs.closeSync(fd); } catch (_) {}
-  }
 }
 
 const COLS = statusColumns();
@@ -709,6 +687,16 @@ process.stdin.on('end', () => {
     const windowPart = (label, w, withDay, segments, resets) => (Number.isFinite(w?.used_percentage)
       ? metricBar(label, Math.round(w.used_percentage), segments) + (resets ? resetSuffix(w.resets_at, withDay) : '')
       : '');
+    // Gateway spend limit: "SPEND ███░░░ 40% $20/$50 day".
+    const spend = data.rate_limits?.spend_limit;
+    const spendFor = (segments) => {
+      if (!Number.isFinite(spend?.used_percentage)) return '';
+      const usd = Number.isFinite(spend.used_usd) && Number.isFinite(spend.limit_usd)
+        ? ` ${white(`$${Math.round(spend.used_usd)}/$${Math.round(spend.limit_usd)}`)}` : '';
+      const period = { daily: 'day', weekly: 'wk', monthly: 'mo' }[spend.period];
+      return metricBar('SPEND', Math.round(spend.used_percentage), segments) + usd +
+        (period ? mutedGray(` ${period}`) : '') + resetSuffix(spend.resets_at, spend.period !== 'daily');
+    };
     // At this pace the 5h window runs out before it resets: " →100% ~40m".
     let paceNote = '';
     try {
@@ -749,6 +737,15 @@ process.stdin.on('end', () => {
       if (git.behind > 0) {
         gitPart += ` ${mutedGray('·')} ${cyan(bold('↓'))}${white(String(git.behind))}`;
       }
+    }
+
+    // Open pull request for the branch: "PR #12 ✓" (approved), "±" (changes
+    // requested), "…" (pending), "draft".
+    const pr = data.pr;
+    let prPart = '';
+    if (Number.isFinite(pr?.number)) {
+      const mark = { approved: green('✓'), changes_requested: red('±'), pending: amber('…'), draft: mutedGray('draft') }[pr.review_state];
+      prPart = `${cyan(bold(pr.kind === 'mr' ? 'MR' : 'PR'))} ${white(`${pr.kind === 'mr' ? '!' : '#'}${pr.number}`)}${mark ? ` ${mark}` : ''}`;
     }
 
     // Narrow form: "GIT main ~3 ↑4" (clean shows nothing).
@@ -792,6 +789,7 @@ process.stdin.on('end', () => {
         ctxPart(bars ? 8 : 4),
         windowPart('5H', fiveHour, false, bars ? 6 : 3, resets) + (Number.isFinite(fiveHour?.used_percentage) ? paceNote : ''),
         windowPart('7D', sevenDay, true, bars ? 6 : 3, resets),
+        spendFor(bars ? 6 : 3),
       ].filter(Boolean).join(dotSep);
       return rightParts ? leftParts + sep + rightParts : leftParts;
     };
@@ -814,13 +812,13 @@ process.stdin.on('end', () => {
       // first when it doesn't fit, then the line wraps.
       const line2For = (withRemote) => {
         const dirPart = white(dirname) + (withRemote && remoteLabel ? dotSep + mutedGray(remoteLabel) : '');
-        return [dirPart, gitPart, tokenPart, costPart, cachePart].filter(Boolean).join(dotSep);
+        return [dirPart, gitPart, prPart, tokenPart, costPart, cachePart].filter(Boolean).join(dotSep);
       };
       const line2 = fitLine([line2For(true), line2For(false)]);
       const fit = (parts) => (COLS ? flow(parts, COLS) : [parts.filter(Boolean).join(dotSep)]);
       rows = [
         line1,
-        ...(line2 !== null ? [line2] : fit([white(dirname), gitPart, tokenPart, costPart, cachePart])),
+        ...(line2 !== null ? [line2] : fit([white(dirname), gitPart, prPart, tokenPart, costPart, cachePart])),
         ...fit(codexParts(state, jobRunning)),
         ...fit(jobParts),
       ];
@@ -833,6 +831,7 @@ process.stdin.on('end', () => {
         ctxPart(bars),
         windowPart('5H', fiveHour, false, bars, true) + (Number.isFinite(fiveHour?.used_percentage) ? paceNote : ''),
         windowPart('7D', sevenDay, true, bars, true),
+        spendFor(bars),
       ], COLS);
       const usageBars = usageFor(3);
       const usagePlain = usageFor(0);
@@ -842,7 +841,7 @@ process.stdin.on('end', () => {
       rows = [
         ...(usageBars.length <= usagePlain.length ? usageBars : usagePlain),
         ...flow([softBlue(model) + effort, jevPart], COLS),
-        ...flow([white(dirname), gitCompact, costPart, cacheFor(0)], COLS),
+        ...flow([white(dirname), gitCompact, prPart, costPart, cacheFor(0)], COLS),
         ...(codexBars.length <= codexPlain.length ? codexBars : codexPlain),
         ...flow(jobParts, COLS),
       ];
