@@ -75,6 +75,8 @@ const CODEX_MAX_PCT = 85;
 // Older Codex caches are not trusted for routing (background refresh runs
 // every CACHE_MAX_AGE_MS while prompts arrive).
 const CODEX_CACHE_USABLE_MS = 15 * 60 * 1000;
+// Longest the prompt hook waits on a Codex usage read it needs for routing.
+const CODEX_REFRESH_MS = 1500;
 const TIMEOUT_MS = 3000;
 // A shift notice interrupts the user, so only fire when Jev is confident.
 const SHIFT_THRESHOLD = 0.8;
@@ -364,7 +366,7 @@ function codexStatus(cache) {
   const five = l.primary ? `${Math.round(l.primary.usedPercent)}%` : '?';
   const week = l.secondary ? `${Math.round(l.secondary.usedPercent)}%` : '?';
   const text = `Codex 5h ${five}, weekly ${week}`;
-  if (!l.ordinaryUsageAllowed || l.reachedType) return { ok: false, available: true, text: `${text}, Codex limit reached` };
+  if (codex.limitReached(cache)) return { ok: false, available: true, text: `${text}, Codex limit reached` };
   const peak = codex.codexPeak(cache);
   if (peak && peak.pct >= CODEX_MAX_PCT) return { ok: false, available: true, text: `${text}, Codex near its limit` };
   return { ok: true, available: true, text };
@@ -900,7 +902,15 @@ function main() {
       }
 
       claude = claudePeak();
-      const codexCache = codex.readCache();
+      let codexCache = codex.readCache();
+      // After a break (a resumed session, say) the cache is too old to route
+      // by, or predates a reset. Read it now: a background refresh would only
+      // help the next prompt, leaving this one on Claude. Takes ~0.7 s and
+      // leaves the Jev call at least 2 s.
+      const refreshMs = Math.min(CODEX_REFRESH_MS, remaining() - 2000);
+      if (codex.codexAvailable() && refreshMs >= 500 && codex.cacheOutdated(codexCache, CODEX_CACHE_USABLE_MS)) {
+        codexCache = await codex.refreshOrRecord(refreshMs);
+      }
       codex.refreshInBackgroundIfStale(codexCache);
       codexNow = codexStatus(codexCache);
       const models = codexNow.available ? modelChangeNotice(state.codexModelsSeen, codexCache) : null;

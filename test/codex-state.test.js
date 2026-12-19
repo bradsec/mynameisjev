@@ -180,6 +180,21 @@ test('codex peak: highest window, reset windows count as 0', () => {
   assert.deepStrictEqual(codex.codexPeak(cache), { pct: 40, window: 'weekly', resetsAt: now + 1000 });
 });
 
+test('codex limit: a reset after the read clears the limit flags and outdates the cache', () => {
+  const now = Date.now();
+  const limits = (resetsAt) => ({ reachedType: 'rate_limit_reached', ordinaryUsageAllowed: false, primary: { usedPercent: 100, resetsAt }, secondary: { usedPercent: 30, resetsAt: now / 1000 + 86400 } });
+  const resumed = { at: now - 2 * 3600e3, limits: limits(now / 1000 - 600) };
+  assert.strictEqual(codex.limitReached(resumed), false, 'the 5h window reset since the read');
+  assert.strictEqual(codex.cacheOutdated(resumed, 24 * 3600e3), true, 'a reset outdates the cache however fresh');
+  const blocked = { at: now - 60e3, limits: limits(now / 1000 + 600) };
+  assert.strictEqual(codex.limitReached(blocked), true);
+  assert.strictEqual(codex.cacheOutdated(blocked, 5 * 60e3), false);
+  assert.strictEqual(codex.cacheOutdated(blocked, 30e3), true, 'older than maxAge');
+  assert.strictEqual(codex.cacheOutdated(null), true);
+  const readAfterReset = { at: now, limits: { ...limits(now / 1000 - 600), reachedType: null, ordinaryUsageAllowed: true } };
+  assert.strictEqual(codex.cacheOutdated(readAfterReset, 5 * 60e3), false, 'a reset before the read does not count');
+});
+
 test('migrates legacy output style only when the new setting is absent', () => {
   for (const [legacy, setting, expected] of [[true, undefined, 'auto'], [false, undefined, null], [true, null, null], [true, 'user', 'user']]) {
     fs.writeFileSync(path.join(st.dataDir, 'state.json'), JSON.stringify({ caveman: legacy, outputStyle: setting }));

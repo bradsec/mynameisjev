@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.3.46
+
+- A resumed session no longer keeps work on Claude because of a Codex limit
+  that has since reset. When the cached Codex usage is over 15 minutes old,
+  or was read before a usage window reset, the router reads Codex again
+  before routing the prompt (about 0.7 s) instead of only refreshing in the
+  background for the next prompt. The status line drops a stale LIMIT flag
+  once its window resets.
+
 ## 0.3.45
 
 - CI tests on Node 22 and 26 (the current LTS) instead of 22 and 24. The

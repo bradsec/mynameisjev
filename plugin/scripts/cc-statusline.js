@@ -476,7 +476,7 @@ function codexParts(state, jobRunning, bars = 6, ctx = null, { compact = false, 
   const reset = (w, withDay) => (resets ? resetSuffix(w.resetsAt, withDay, compact) : '');
   if (l.primary) parts.push(metricBar('5H', pctOf(l.primary), bars) + reset(l.primary, false));
   if (l.secondary) parts.push(metricBar('7D', pctOf(l.secondary), bars) + reset(l.secondary, true));
-  if (l.reachedType || l.ordinaryUsageAllowed === false) parts.push(red(compact ? 'LIMIT' : 'LIMIT REACHED'));
+  if (codex.limitReached(cache)) parts.push(red(compact ? 'LIMIT' : 'LIMIT REACHED'));
   if (compact) {
     // The label and the first window share one segment, so the row reads
     // "CODEX 5H 100%" rather than "CODEX · 5H 100%".

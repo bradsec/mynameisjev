@@ -95,7 +95,7 @@ function companionPath() {
 
 // One app-server session: initialize, then model/list and
 // account/rateLimits/read. Resolves to the cache record or rejects.
-function queryAppServer() {
+function queryAppServer(timeoutMs = REFRESH_TIMEOUT_MS) {
   return new Promise((resolve, reject) => {
     const proc = exec.spawnCli('codex', ['app-server'], { stdio: ['pipe', 'pipe', 'ignore'] });
     const pending = new Map();
@@ -108,7 +108,7 @@ function queryAppServer() {
       proc.kill();
       if (err) reject(err); else resolve(value);
     };
-    const timer = setTimeout(() => finish(new Error(`codex app-server timed out after ${REFRESH_TIMEOUT_MS}ms`)), REFRESH_TIMEOUT_MS);
+    const timer = setTimeout(() => finish(new Error(`codex app-server timed out after ${timeoutMs}ms`)), timeoutMs);
     proc.on('error', (e) => finish(new Error(`cannot start codex: ${e.message}`)));
     proc.on('close', (code, signal) => finish(new Error(`codex app-server exited ${signal ? `on ${signal}` : `with code ${code}`}`)));
     proc.stdin.on('error', (e) => finish(new Error(`codex app-server: ${e.message}`)));
@@ -177,10 +177,47 @@ function codexAvailable() {
   return exec.findOnPath('codex') !== null;
 }
 
-async function refreshCache() {
-  const record = await queryAppServer();
+async function refreshCache(timeoutMs) {
+  const record = await queryAppServer(timeoutMs);
   st.writeFileAtomic(cachePath, JSON.stringify(record, null, 2));
   return record;
+}
+
+// Refresh and return the new record, or record the failure (e.g. Codex not
+// logged in) so readers can say why there is no usage data; it is retried
+// once the record goes stale. Never rejects.
+async function refreshOrRecord(timeoutMs) {
+  try {
+    return await refreshCache(timeoutMs);
+  } catch (e) {
+    const record = { at: Date.now(), error: e.message };
+    try { st.writeFileAtomic(cachePath, JSON.stringify(record)); } catch (err) { /* ignore */ }
+    return record;
+  }
+}
+
+// A window that reset after the record was read has started over, so the
+// record's usage and limit flags no longer hold.
+function resetSince(cache, now = Date.now()) {
+  const l = cache && cache.limits;
+  if (!l) return false;
+  return [l.primary, l.secondary].some((w) => w && Number.isFinite(w.resetsAt) &&
+    w.resetsAt * 1000 > cache.at && w.resetsAt * 1000 <= now);
+}
+
+// Whether the cache needs a refresh: missing, older than maxAgeMs, or read
+// before a window reset.
+function cacheOutdated(cache, maxAgeMs = CACHE_MAX_AGE_MS, now = Date.now()) {
+  return !cache || now - cache.at >= maxAgeMs || resetSince(cache, now);
+}
+
+// Whether Codex reported its limit reached. The flags describe the moment of
+// reading: once a window resets they are stale, and codexPeak (which counts
+// reset windows as 0%) still catches a window that remains full.
+function limitReached(cache) {
+  const l = cache && cache.limits;
+  if (!l || resetSince(cache)) return false;
+  return !!l.reachedType || l.ordinaryUsageAllowed === false;
 }
 
 function readCache() {
@@ -192,7 +229,7 @@ function readCache() {
 // now.
 function refreshInBackgroundIfStale(cache, maxAgeMs = CACHE_MAX_AGE_MS) {
   if (!codexAvailable()) return;
-  if (cache && Date.now() - cache.at < maxAgeMs) return;
+  if (!cacheOutdated(cache, maxAgeMs)) return;
   try {
     const lockAge = Date.now() - fs.statSync(lockPath).mtimeMs;
     if (lockAge < LOCK_MAX_AGE_MS) return;
@@ -304,18 +341,16 @@ module.exports = {
   companionPath,
   readCache,
   refreshCache,
+  refreshOrRecord,
+  cacheOutdated,
+  limitReached,
   refreshInBackgroundIfStale,
   codexPeak,
   tierChoice,
 };
 
 if (require.main === module && process.argv[2] === 'refresh') {
-  refreshCache()
-    .catch((e) => {
-      // Record the failure (e.g. Codex not logged in) so readers can say why
-      // there is no usage data; it is retried once the record goes stale.
-      try { st.writeFileAtomic(cachePath, JSON.stringify({ at: Date.now(), error: e.message })); } catch (err) { /* ignore */ }
-    })
+  refreshOrRecord()
     .finally(() => {
       try { fs.unlinkSync(lockPath); } catch (e) { /* already gone */ }
       process.exit(0);
