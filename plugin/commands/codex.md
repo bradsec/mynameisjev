@@ -1,6 +1,6 @@
 ---
-description: Show or change the Codex model and effort Jev picks per task size
-argument-hint: [show | set <tier> <model> [effort] | reset]
+description: Show or change Codex write access or the model and effort per task size
+argument-hint: [show | set <tier> <model> [effort] | reset | access [full | sandbox]]
 allowed-tools: Bash(node:*)
 disable-model-invocation: true
 ---

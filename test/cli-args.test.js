@@ -66,3 +66,17 @@ test('CLI rejects stray arguments and reuses no handoff path', async (t) => {
   assert.notEqual(second, first);
   assert.ok(!fs.existsSync(second));
 });
+
+test('codex access defaults to sandbox, warns on opt-in and persists the mode', () => {
+  const access = (...args) => require('child_process').execFileSync(process.execPath,
+    [cli, 'codex', 'access', ...args], { encoding: 'utf8' });
+  assert.match(access(), /access: sandbox/i);
+  assert.match(access('full'), /--write.*full rights.*no sandbox.*no approvals.*prompt injection.*file.*network.*VM/i);
+  assert.equal(st.readState().codexFullAccess, true);
+  assert.match(access(), /access: full/i);
+  assert.match(access('sandbox', 'extra'), /^Error: /);
+  assert.match(access('invalid'), /^Error: /);
+  assert.equal(st.readState().codexFullAccess, true);
+  assert.match(access('sandbox'), /access: sandbox/i);
+  assert.equal(st.readState().codexFullAccess, false);
+});

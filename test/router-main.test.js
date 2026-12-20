@@ -87,11 +87,11 @@ const fs = require('fs');
 global.fetch = async (url, opts) => {
   fs.appendFileSync(${JSON.stringify(sent)}, opts.body + '\\n');
   const size = process.env.JEV_STUB_SIZE ? JSON.parse(process.env.JEV_STUB_SIZE) : { choice: 'everyday', confidence: 0.9 };
-  return { ok: true, json: async () => ({ answers: { size, contained: { noul: 0.9 }, heavy: { noul: 0.1 }, coding: { noul: 0.1 }, effort: { score: 0.2 }, ...(process.env.JEV_STUB_MODEL ? { model: JSON.parse(process.env.JEV_STUB_MODEL) } : {}), ...(process.env.JEV_STUB_SELF ? { self: { noul: 0.9 } } : {}), ...(process.env.JEV_STUB_SHIFT ? { shift: { noul: 0.95 } } : {}) }, usage: { cost: 0.00002 } }) };
+  return { ok: true, json: async () => ({ answers: { size, contained: { noul: process.env.JEV_STUB_CONTEXT ? 0.1 : 0.9 }, heavy: { noul: 0.1 }, coding: { noul: 0.1 }, effort: { score: 0.2 }, ...(process.env.JEV_STUB_MODEL ? { model: JSON.parse(process.env.JEV_STUB_MODEL) } : {}), ...(process.env.JEV_STUB_SELF ? { self: { noul: 0.9 } } : {}), ...(process.env.JEV_STUB_SHIFT ? { shift: { noul: 0.95 } } : {}) }, usage: { cost: 0.00002 } }) };
 };
 `);
 
-function run(prompt, { key = 'sk-test', config, state: over = {}, keepState = false, size, model, self = false, shift = false, session = 's1' } = {}) {
+function run(prompt, { key = 'sk-test', config, state: over = {}, keepState = false, size, model, contained = true, self = false, shift = false, session = 's1' } = {}) {
   if (!keepState) fs.writeFileSync(path.join(dataDir, 'state.json'), JSON.stringify({ enabled: true, ...over }));
   const cfg = path.join(project, '.claude', 'mynameisjev.json');
   if (config === undefined) fs.rmSync(cfg, { force: true });
@@ -103,6 +103,7 @@ function run(prompt, { key = 'sk-test', config, state: over = {}, keepState = fa
   if (size) env.JEV_STUB_SIZE = JSON.stringify(size);
   // A bare name is a confident answer; pass an object to set the confidence.
   if (model) env.JEV_STUB_MODEL = JSON.stringify(typeof model === 'string' ? { choice: model, confidence: 0.9 } : model);
+  if (!contained) env.JEV_STUB_CONTEXT = '1';
   if (self) env.JEV_STUB_SELF = '1';
   if (shift) env.JEV_STUB_SHIFT = '1';
   const input = JSON.stringify({ prompt, session_id: session, cwd: project });
@@ -368,7 +369,7 @@ test('a skipped AGENTS.md sync is reported once per session, except when Codex i
   }
 });
 
-test('classifier Astra with Codex available routes to the frontier model and counts as a Codex note', () => {
+function withCodex(check) {
   // Fake Codex: enabled plugin, a companion script, a codex executable on
   // PATH (with the .cmd form Windows looks for), and a fresh model list.
   const companion = path.join(claudeDir, 'plugins', 'cache', 'openai-codex', 'codex', '1.0.0', 'scripts');
@@ -392,6 +393,15 @@ test('classifier Astra with Codex available routes to the frontier model and cou
     ],
   }));
   try {
+    check();
+  } finally {
+    process.env.PATH = oldPath;
+    for (const p of [cache, settings, bin, path.join(claudeDir, 'plugins')]) fs.rmSync(p, { recursive: true, force: true });
+  }
+}
+
+test('classifier Astra with Codex available routes to the frontier model and counts as a Codex note', () => {
+  withCodex(() => {
     const r = run('Have astra do this coding task.', { model: 'astra' });
     assert.strictEqual(r.bodies.length, 1);
     assert.deepStrictEqual([r.state.route.target, r.state.route.model, r.state.route.how], ['codex', 'gpt-6-astra', 'suggested']);
@@ -406,8 +416,50 @@ test('classifier Astra with Codex available routes to the frontier model and cou
     const self = run('Have astra do it, but do it yourself.', { model: 'astra', self: true });
     assert.strictEqual(self.state.route.target, 'claude');
     assert.strictEqual(self.state.stats.codex, 0);
-  } finally {
-    process.env.PATH = oldPath;
-    for (const p of [cache, settings, bin, path.join(claudeDir, 'plugins')]) fs.rmSync(p, { recursive: true, force: true });
-  }
+  });
+});
+
+test('Codex advice distinguishes full write access from read-only and sandboxed tasks', () => {
+  withCodex(() => {
+    const prompt = '+codex check the build';
+    const sandbox = run(prompt).out.hookSpecificOutput.additionalContext;
+    assert.match(sandbox, /Codex may have no network/);
+    assert.doesNotMatch(sandbox, /full access/);
+
+    const state = { codexFullAccess: true, codexLimits: { network: new Date().toISOString() } };
+    const full = run(prompt, { state }).out.hookSpecificOutput.additionalContext;
+    assert.match(full, /without --write are read-only/);
+    assert.match(full, /--write .*full access.*network, devices, VMs/);
+    assert.match(full, /web.*VM.*--write/i);
+    assert.match(full, /--write --resume-last.*latest completed.*repo/);
+    assert.match(full, /send back with --write --resume-last/);
+    assert.match(full, /jev-codex-run\.js" status <job-id>/);
+    assert.match(full, /jev-codex-run\.js" result <job-id>/);
+    assert.doesNotMatch(full, /may have no network|do web steps yourself|jev-codex-jobs\.js/);
+
+    const later = run(prompt, { keepState: true }).out.hookSpecificOutput.additionalContext;
+    assert.match(later, /Same Codex rules/);
+    assert.match(later, /--write .*full access/);
+    assert.doesNotMatch(later, /do web steps yourself/);
+  });
+});
+
+test('Codex step advice permits web and VM steps with --write in full access mode', () => {
+  withCodex(() => {
+    const r = run('Update the test we discussed.', { state: { prefer: 'codex', codexFullAccess: true }, contained: false });
+    assert.strictEqual(r.state.route.model, 'steps');
+    assert.match(r.out.hookSpecificOutput.additionalContext, /web.*VM.*--write/i);
+    assert.doesNotMatch(r.out.hookSpecificOutput.additionalContext, /do web search|may have no network/);
+  });
+});
+
+test('switching Codex access mode repeats the full guidance in the same session', () => {
+  withCodex(() => {
+    const prompt = '+codex check the build';
+    const sandbox = run(prompt);
+    const full = run(prompt, { state: { ...sandbox.state, codexFullAccess: true } });
+    assert.match(full.out.hookSpecificOutput.additionalContext, /--write --resume-last/);
+    const again = run(prompt, { state: { ...full.state, codexFullAccess: false } });
+    assert.match(again.out.hookSpecificOutput.additionalContext, /Codex may have no network/);
+  });
 });

@@ -199,6 +199,7 @@ const DEFAULT_STATE = {
   limitNotice: null,
   // Per-tier Codex model overrides (`/mynameisjev:codex set`).
   codexTiers: {},
+  codexFullAccess: false,
   codexLimits: {},
   // Each tier's Codex model as last picked from Codex's model list, so a
   // change is announced once (jev-router.js modelChangeNotice).
@@ -459,12 +460,12 @@ function preferFor(state, session, project) {
 }
 
 // Whether the session already got the full Codex brief and review text for
-// this review setting since it started or last compacted (jev-router.js
-// shortGuide). guided records the setting it was given with.
-const guidedFor = (state, session, review) => !!session && sessionSetting(state, session, 'guided') === (review ? 'review' : 'plain');
+// these review and access settings since it started or last compacted.
+const guideKey = (state, review) => (review ? 'review' : 'plain') + (state.codexFullAccess === true ? '-full' : '');
+const guidedFor = (state, session, review) => !!session && sessionSetting(state, session, 'guided') === guideKey(state, review);
 
 function markGuided(state, session, review) {
-  if (session && !guidedFor(state, session, review)) putSessionSetting(state, session, 'guided', review ? 'review' : 'plain');
+  if (session && !guidedFor(state, session, review)) putSessionSetting(state, session, 'guided', guideKey(state, review));
 }
 
 // Whether the session already got the helper brief rules since it started or

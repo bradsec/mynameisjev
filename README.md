@@ -256,7 +256,36 @@ for seven days and adds a short hint to later notes.
 `/mynameisjev:sync on` puts a rule in the generated `AGENTS.md`: report
 blocked commands without retrying sandbox, permission or network denials.
 
-For long work the router tells Claude to start the task with `--background`
+### Full access for Codex writes
+
+`/mynameisjev:codex access` shows the current mode. The default is
+`sandbox`. Use `/mynameisjev:codex access full` to let Codex handle web,
+device, Docker and VM steps with `--write`, including access to `/dev/kvm`
+when your account has permission. `/mynameisjev:codex access sandbox`
+restores the default for future tasks. Tasks without `--write` stay read-only.
+
+**Full access applies to all projects.** Jev runs `codex exec` with your
+full rights, no sandbox and no approval prompts. A bad brief or prompt
+injection can change any file you can access, use the network or control
+your VMs.
+
+In full mode, `--write --resume-last` (or `--write --resume`) continues the
+last successful full-access thread for this Git root or, outside Git, this
+directory. Use `--fresh` for a new thread. Add `--background` for a
+`jevfull-` job. The wrapper prints both commands with the job ID filled in.
+
+```bash
+node "<plugin>/scripts/jev-codex-run.js" status <job-id>
+node "<plugin>/scripts/jev-codex-run.js" result <job-id>
+```
+
+Jev keeps events, the final message, errors and exit status under
+`~/.claude/mynameisjev/codex-full-jobs/` and prunes jobs older than seven
+days when starting another full-access background job.
+
+### Companion background tasks
+
+For long companion tasks the router tells Claude to use `--background`
 and follow it with Claude Code's Monitor tool:
 
 ```bash
@@ -284,6 +313,7 @@ lists this session's jobs on demand.
 | `/mynameisjev:report` | Notes given vs hand-offs that ran, and helper subagent token use per model |
 | `/mynameisjev:limits` | Claude and Codex plan usage and reset times |
 | `/mynameisjev:codex` | Show or set the Codex model per task size: `set <tier> <model> [effort]`, `reset` |
+| `/mynameisjev:codex access` | Show write access or set `full` (no sandbox or approvals) or `sandbox` (default) for all projects |
 | `/mynameisjev:prefer` | `codex` routes this session's work to Codex first at any Claude usage; `claude` (default) goes back; `--default` sets new sessions |
 | `/mynameisjev:review` | `on` (default) or `off`: Claude reviews Codex's work and makes small fixes itself, in this session; `--default` sets new sessions |
 | `/mynameisjev:statusline` | `install` Jev's status line, `wrap [--with-jev]` your own, or `uninstall` |
@@ -530,7 +560,7 @@ Follow-ups use `--resume-last` to keep the task's context.
 
 The first Codex note in a session carries this guidance in full; later notes
 point back to it in one line, so it isn't repeated in context on every
-message. After a compaction, or when review is switched on or off, the next
+message. After a compaction, or when review or write access changes, the next
 note gives it in full again. When your message asks Claude to do the work
 itself ("do it yourself", "use Claude for this"), Jev sees that in the same
 sizing call and routes nothing, so the edit guard stays off too. If your message asks Claude to do the work itself, Claude does it here

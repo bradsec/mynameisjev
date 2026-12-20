@@ -180,7 +180,7 @@ function sessionModelFamily(sessionId, transcriptPath) {
 
 // Decide whether a delegation note is worth adding. Returns the note text, or
 // { suppress: reason } when handing off would not pay for itself.
-// Claude checks a helper's work as it does Codex's (BRIEF, REVIEW). Sent with
+// Claude checks a helper's work as it does Codex's (BRIEF, reviewRule). Sent with
 // the first helper note of a session or since its last compaction
 // (st.helperGuidedFor); later notes rely on it being in context.
 const HELPER_BRIEF = ' If you delegate, give the subagent a brief that ends with Done when and Verify with (check and expected result). ' +
@@ -396,7 +396,6 @@ function routeAdvice(tier, result, ctx) {
   if (askedClaude(result)) return { suppress: 'the user asked Claude to do it' };
 
   const companion = codex.companionPath();
-  const opts = { review: ctx.review, guided: ctx.guided, codexLimits: ctx.codexLimits, cwd: ctx.cwd };
   // Codex first: Claude's usage is past the routing threshold, or the user
   // turned prefer-Codex mode on.
   const codexFirst = ctx.claudeLow || ctx.preferCodex;
@@ -404,7 +403,7 @@ function routeAdvice(tier, result, ctx) {
   // self-contained steps can: with Codex first, that is the note to give.
   if (!contained && codexFirst && ctx.codexNow.ok && companion) {
     if (tier === 'tiny' && !heavy) return { suppress: 'tiny: hand-off costs more than it saves' };
-    return { note: subStepAdvice(ctx.claudeLow ? ctx.claude : null, companion, opts), codex: true, model: 'steps' };
+    return { note: subStepAdvice(ctx.claudeLow ? ctx.claude : null, companion, ctx), codex: true, model: 'steps' };
   }
   // Web work handed to Codex whole fails in a sandbox without network and
   // costs a round trip; a Claude helper (large, hardest) has web search.
@@ -417,7 +416,7 @@ function routeAdvice(tier, result, ctx) {
       : ctx.preferCodex ? 'prefer-Codex mode is on'
         : 'self-contained coding task; Codex uses a separate quota';
     const choice = codex.tierChoice(tier, ctx.overrides, ctx.codexCache);
-    return { note: codexAdvice(tier, result, reason, choice, companion, opts), codex: true, model: choice.model || 'default' };
+    return { note: codexAdvice(tier, result, reason, choice, companion, ctx), codex: true, model: choice.model || 'default' };
   }
 
   const advice = delegationAdvice(tier, result, ctx.sessionFamily, { guided: ctx.helperGuided });
@@ -438,20 +437,20 @@ const needsWeb = (result) => result.web !== null && result.web !== undefined && 
 // Codex whole: keep coordinating here, send the self-contained steps there.
 // `claude` is the usage peak when that is the reason, or null in prefer-Codex
 // mode. opts as for codexCall.
-function subStepAdvice(claude, companion, { review, guided, codexLimits, cwd } = {}) {
+function subStepAdvice(claude, companion, opts = {}) {
+  const { review, guided, codexFullAccess, cwd } = opts;
   const why = claude
     ? `Jev: Claude ${claude.window} usage is at ${Math.round(claude.pct)}% (resets ${fmtReset(claude.resetsAt, claude.window === '7d')}).${paceText(claude)} `
     : 'Jev: prefer-Codex mode is on. ';
-  if (guided) return `${why}Delegate steps to Codex:\n${taskCommand('')}\n` +
-    `Flags: --model, --effort, --write as needed. ${limitLine(codexLimits)}Same Codex rules as earlier this session.`;
+  if (guided) return `${why}Delegate steps to Codex:\n${taskCommand('')}\n${shortRules(opts)}`;
   return why +
-    'Delegate without asking: keep only coordination and decisions here. Send every file edit, test run and code search to Codex; ' +
-    'do web search, URL fetches and downloads yourself, since Codex\'s sandbox may have no network. Send the rest ' +
-    `with one Bash call:\n${taskCommand('')}\n${STDIN_RULE} ${SANDBOX_RULE} ${RESUME_RULE} ${limitLine(codexLimits)}` +
+    'Delegate without asking: keep only coordination and decisions here. Send every file edit, test run and code search to Codex' +
+    (codexFullAccess ? '' : '; do web search, URL fetches and downloads yourself, since Codex\'s sandbox may have no network. Send the rest') +
+    ` with one Bash call:\n${taskCommand('')}\n${taskRules(opts)}` +
     `${brief()}\n${projectInstructionNote(cwd)}` +
     (review
       ? 'Do not do the work yourself, whether with Edit/Write or through Bash (sed -i, file-writing heredocs, scripts); batch small edits into one Codex task. ' +
-        `The exception is small fixes while reviewing what Codex returned. ${REVIEW} `
+        `The exception is small fixes while reviewing what Codex returned. ${reviewRule(codexFullAccess)} `
       : 'Do not make edits yourself, whether with Edit/Write or through Bash (sed -i, file-writing heredocs, scripts); batch small edits into one Codex task. ') +
     `${DIRECT_ASK} Keep your own replies short.`;
 }
@@ -588,10 +587,10 @@ const RTK_BRIEF = 'RTK is installed: tell Codex to prefix its shell commands wit
 // The brief text, with the RTK line only when the rtk CLI is on PATH: Codex
 // has no hook to add the prefix for it.
 const brief = () => (sync.rtkBinary() ? `${BRIEF} ${RTK_BRIEF}` : BRIEF);
-const REVIEW = 'Review the diff the wrapper prints after --write tasks (git diff only for background tasks or a cut diff), not whole files: ' +
+const reviewRule = (fullAccess) => 'Review the diff the wrapper prints after --write tasks (git diff only for background tasks or a cut diff), not whole files: ' +
   'each hunk must trace to the brief; reject out-of-scope changes; read what new tests assert; run the final relevant check yourself. ' +
   'Weigh Notes for the lead: act on each or tell the user why not. ' +
-  'Fix issues of about 10 lines or fewer yourself; otherwise send back with --resume-last. ' +
+  `Fix issues of about 10 lines or fewer yourself; otherwise send back with ${fullAccess ? '--write --resume-last for full-access tasks, --resume-last for others' : '--resume-last'}. ` +
   'After two send-backs per task, stop and report to the user. Give a one- or two-line outcome.';
 const DIRECT_ASK = 'If the user\'s message explicitly asks you (Claude) to do the work yourself, do it here instead.';
 // After the first Codex note of a session (or since its last compaction) the
@@ -599,13 +598,22 @@ const DIRECT_ASK = 'If the user\'s message explicitly asks you (Claude) to do th
 // only point back to it (st.guidedFor).
 
 const taskCommand = (flags) => codex.taskCommand(flags, '<the brief>');
-const STDIN_RULE = 'Keep the brief in the quoted heredoc, never an argument; put flags before <<. The wrapper runs companion task.';
+const STDIN_RULE = 'Keep the brief in the quoted heredoc, never an argument; put flags before <<.';
 const SANDBOX_RULE = 'Tasks without --write are read-only; add --write for writing checks (temp-dir tests, builds). --resume-last keeps a read-only thread read-only; start fresh with --write. Codex may have no network: keep web steps here.';
-const limitLine = (limits) => (limits?.readonly ? 'Codex recently hit a read-only sandbox: pass --write for checks that write. ' : '') +
-  (limits?.network ? 'Codex recently hit a network denial: do web steps yourself, and tell Codex to report blocked commands without retrying. ' : '');
+const FULL_ACCESS = '--write tasks have full access (network, devices, VMs). Web and VM steps can go to Codex with --write.';
+const limitLine = ({ codexLimits: limits, codexFullAccess }) => (limits?.readonly ? 'Codex recently hit a read-only sandbox: pass --write for checks that write. ' : '') +
+  (!codexFullAccess && limits?.network ? 'Codex recently hit a network denial: do web steps yourself, and tell Codex to report blocked commands without retrying. ' : '');
 // The companion resumes the latest Codex task thread of this Claude session.
 const RESUME_RULE = 'Follow-ups (fixes, send-backs, answers to notes): --resume-last keeps context in the latest completed task in this session. ' +
   'Without it, tasks start new threads. If another task is in flight or finished later, start fresh with a self-contained brief.';
+const shortRules = (opts) => 'Flags: --model, --effort, --write as needed. ' +
+  (opts.codexFullAccess ? `${FULL_ACCESS} ` : '') + `${limitLine(opts)}Same Codex rules as earlier this session.`;
+const taskRules = (opts) => {
+  const rules = opts.codexFullAccess
+    ? `Tasks without --write are read-only. ${FULL_ACCESS} --write --resume-last resumes the latest completed full-access task in this repo. If unsure, start fresh.`
+    : `The wrapper runs companion task. ${SANDBOX_RULE} ${RESUME_RULE}`;
+  return `${STDIN_RULE} ${rules} ${limitLine(opts)}`;
+};
 const projectInstructionNote = (cwd) => {
   const project = sync.projectInstructions(cwd);
   return project.readsProject ? `${project.line}. Claude can omit those project rules from the brief.\n` : '';
@@ -613,22 +621,24 @@ const projectInstructionNote = (cwd) => {
 
 // opts.review: Claude checks each Codex result and fixes small issues
 // itself. opts.guided: this session already has the full text.
-function codexCall(choice, companion, { review, guided, codexLimits, cwd } = {}) {
+function codexCall(choice, companion, opts = {}) {
+  const { review, guided, codexFullAccess, cwd } = opts;
   const flags = [
     choice.model ? `--model ${choice.model}` : null,
     choice.effort ? `--effort ${choice.effort}` : null,
   ].filter(Boolean).join(' ');
-  if (guided) return `with one Bash call:\n${taskCommand(flags)}\n` +
-    `Flags: --model, --effort, --write as needed. ${limitLine(codexLimits)}Same Codex rules as earlier this session.`;
+  if (guided) return `with one Bash call:\n${taskCommand(flags)}\n${shortRules(opts)}`;
   return 'with one Bash call from this conversation, not the codex:codex-rescue agent (that agent runs on Claude):\n' +
     // Forward slashes work in Git Bash on Windows too.
     `${taskCommand(flags)}\n` +
     `${brief()}\n${projectInstructionNote(cwd)}` +
-    `${STDIN_RULE} ${SANDBOX_RULE} ${RESUME_RULE} ${limitLine(codexLimits)}For long multi-step work add --background; it prints a job ID. ` +
-    'Then, if the Monitor tool is available, run this with it to get Codex\'s progress as it works (it exits when the job ends):\n' +
-    `node "${path.join(__dirname, 'jev-codex-jobs.js').replace(/\\/g, '/')}" watch <job-id>\n` +
-    `Otherwise check with ${codex.runCommand('status <job-id>')}. Read final output with ${codex.runCommand('result <job-id>')}.` +
-    (review ? `\n${REVIEW}` : '');
+    `${taskRules(opts)}For long multi-step work add --background; it prints a job ID. ` +
+    (codexFullAccess ? 'Check with ' :
+      'Then, if the Monitor tool is available, run this with it to get Codex\'s progress as it works (it exits when the job ends):\n' +
+      `node "${path.join(__dirname, 'jev-codex-jobs.js').replace(/\\/g, '/')}" watch <job-id>\n` +
+      'Otherwise check with ') +
+    `${codex.runCommand('status <job-id>')}. Read final output with ${codex.runCommand('result <job-id>')}.` +
+    (review ? `\n${reviewRule(codexFullAccess)}` : '');
 }
 
 // A routing override at the start of a message: "+large fix the parser".
@@ -695,7 +705,7 @@ function overrideAdvice(o, ctx) {
     ? `${o.token ? prefix : ''}The user asked for ${o.tier === 'astra' ? 'Astra' : `Codex's ${o.tier} model`}, but Codex's model list has ${what}, so this runs on Codex's default model. `
     : prefix;
   return {
-    note: `${lead}Route it to Codex ${codexCall(choice, companion, { review: ctx.review, guided: ctx.guided, codexLimits: ctx.codexLimits, cwd: ctx.cwd })}`,
+    note: `${lead}Route it to Codex ${codexCall(choice, companion, ctx)}`,
     route: ['codex', choice.model || 'default', 'suggested'],
     notice: [
       what ? `Jev: ${asked}${o.tier === 'astra' ? ' cannot use Astra' : ''}: Codex's model list has ${what}, so it runs on Codex's default model.` : null,
@@ -1009,6 +1019,7 @@ function main() {
       const prefer = st.preferFor(state, sessionId, project);
       const review = st.reviewFor(state, sessionId);
       const guided = st.guidedFor(state, sessionId, review);
+      const codexOpts = { review, guided, codexFullAccess: state.codexFullAccess === true, codexLimits: state.codexLimits, cwd };
       const helperGuided = st.helperGuidedFor(state, sessionId);
 
       // Overrides need no Jev call, so they work without a key and in
@@ -1018,7 +1029,7 @@ function main() {
       // or plain language. `count` bumps the stat for the caller's kind of
       // request, given the advice.
       const applyOverride = (request, count) => {
-        const o = overrideAdvice(request, { sessionFamily, codexNow, codexCache, overrides: state.codexTiers, review, guided, helperGuided, codexLimits: state.codexLimits, cwd });
+        const o = overrideAdvice(request, { sessionFamily, codexNow, codexCache, overrides: state.codexTiers, helperGuided, ...codexOpts });
         count(o);
         if (o.route[0] === 'codex') st.markGuided(state, sessionId, review);
         else if (o.route[2] === 'suggested') st.markHelperGuided(state, sessionId);
@@ -1107,7 +1118,7 @@ function main() {
           setRoute(state, 'codex', 'steps', 'suggested', sessionId);
           st.markGuided(state, sessionId, review);
           writeState(state);
-          output.hookSpecificOutput = { hookEventName: 'UserPromptSubmit', additionalContext: subStepAdvice(isLow ? claude : null, companion, { review, guided, codexLimits: state.codexLimits, cwd }) };
+          output.hookSpecificOutput = { hookEventName: 'UserPromptSubmit', additionalContext: subStepAdvice(isLow ? claude : null, companion, codexOpts) };
         }
       } else {
         // Tier counts record sizing; `suppressed` (outside the total) counts
@@ -1127,13 +1138,10 @@ function main() {
           claude,
           claudeLow: isLow,
           preferCodex: prefer === 'codex',
-          review,
-          guided,
+          ...codexOpts,
           helperGuided,
           codexNow,
           codexCache,
-          codexLimits: state.codexLimits,
-          cwd,
           overrides: state.codexTiers,
         });
         if (advice.note) {

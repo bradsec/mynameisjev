@@ -183,7 +183,7 @@ async function watch(hookInput) {
   // guided; state is written again after the notes are built.
   const steps = () => {
     const review = st.reviewFor(state, hookInput.session_id);
-    const note = r.subStepAdvice(claude, companion, { review, guided: st.guidedFor(state, hookInput.session_id, review), codexLimits: state.codexLimits });
+    const note = r.subStepAdvice(claude, companion, { review, guided: st.guidedFor(state, hookInput.session_id, review), codexFullAccess: state.codexFullAccess === true, codexLimits: state.codexLimits });
     st.markGuided(state, hookInput.session_id, review);
     return note;
   };

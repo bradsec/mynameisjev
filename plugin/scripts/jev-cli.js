@@ -25,6 +25,7 @@ const cmd = command.toLowerCase();
 const args = cmd === 'style' ? rawArgs : rawArgs.map((a) => a.toLowerCase());
 const print = (lines) => lines.forEach((l) => console.log(l));
 const onOff = (b) => (b ? 'on' : 'off');
+const codexAccess = () => `Codex access: ${state.codexFullAccess === true ? 'full' : 'sandbox'}`;
 // Claude Code sets this for commands run in a session; the hooks get the
 // same ID as session_id.
 const sessionId = process.env.CLAUDE_CODE_SESSION_ID || null;
@@ -120,6 +121,7 @@ async function status() {
   }
 
   console.log(`Codex: ${available ? 'available' : 'not available (needs the codex plugin enabled and the codex CLI on PATH)'}`);
+  console.log(codexAccess());
   print(sync.projectInstructions(st.projectDir(process.cwd())).lines);
   if (available) {
     const usable = project && !project.error ? project : null;
@@ -291,6 +293,18 @@ async function limits() {
 }
 
 async function codexCommand([sub = 'show', tier, model, effort]) {
+  if (sub === 'access') {
+    if (model !== undefined || (tier !== undefined && !['full', 'sandbox'].includes(tier))) {
+      throw new Error('usage: /mynameisjev:codex access [full | sandbox]');
+    }
+    if (tier) {
+      state.codexFullAccess = tier === 'full';
+      saveSettings();
+    }
+    console.log(codexAccess());
+    if (tier === 'full') console.log('Warning: Codex --write tasks in all projects run with your full rights, no sandbox and no approvals. A bad brief or prompt injection can change any file you can access, use the network and control your VMs.');
+    return;
+  }
   if (!codex.codexAvailable()) throw new Error('Codex is not available (needs the codex plugin enabled and the codex CLI on PATH).');
   const cache = await codex.refreshCache();
   if (sub === 'reset') {
@@ -307,7 +321,7 @@ async function codexCommand([sub = 'show', tier, model, effort]) {
     saveSettings();
     console.log(`Codex ${tier} -> ${model}${effort ? ` (${effort})` : ''}`);
   } else if (sub !== 'show') {
-    throw new Error('usage: /mynameisjev:codex [show | set <tier> <model> [effort] | reset]');
+    throw new Error('usage: /mynameisjev:codex [show | set <tier> <model> [effort] | reset | access [full | sandbox]]');
   }
   console.log('Codex model per Jev size (picked from the Codex model list unless custom):');
   for (const t of Object.keys(codex.DEFAULT_TIERS)) {

@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.3.47
+
+- `/mynameisjev:codex access full` lets Codex `--write` tasks use your full
+  rights, including the network, devices, Docker and VMs, without a sandbox
+  or approvals. Use `access sandbox` to restore the default. Tasks without
+  `--write` stay read-only.
+- Full-access writes can resume the last successful thread in the repository
+  and run in the background. Jev prints the status and result commands for
+  each `jevfull-` job.
+
 ## 0.3.46
 
 - A resumed session no longer keeps work on Claude because of a Codex limit

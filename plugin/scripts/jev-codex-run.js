@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 const { spawn, execFileSync } = require('child_process');
 const { companionPath } = require('./jev-codex');
+const st = require('./jev-state');
 
 // After a foreground --write task the wrapper prints what the task changed,
 // so Claude's review needs no separate calls for the stat and the diff.
@@ -42,12 +43,30 @@ function changeReport(before, after) {
   return `${text}${diff}`;
 }
 
-const companion = companionPath();
-if (!companion) {
+function reportChanges(before) {
+  const after = before && snapshot();
+  if (after) process.stdout.write(changeReport(before, after));
+}
+
+const args = process.argv.slice(2);
+const lookup = ['status', 'result'].includes(args[0]);
+const full = lookup ? args[1]?.startsWith('jevfull-') :
+  args[0] === '--jev-full-job' || (args.includes('--write') && st.readState().codexFullAccess === true);
+const companion = !full && companionPath();
+if (full) {
+  const before = !lookup && !args.includes('--background') ? snapshot() : null;
+  require('./jev-codex-full')(args).then((code) => {
+    process.exitCode = code;
+    if (code === 0) reportChanges(before);
+  }).catch((error) => {
+    console.error(error.message);
+    process.exitCode = 1;
+  });
+} else if (!companion) {
   process.stderr.write('Codex companion not found.\n');
   process.exitCode = 1;
-} else if (['status', 'result'].includes(process.argv[2])) {
-  const child = spawn(process.execPath, [companion, ...process.argv.slice(2)], {
+} else if (lookup) {
+  const child = spawn(process.execPath, [companion, ...args], {
     stdio: 'inherit', windowsHide: true,
   });
   child.on('error', (error) => {
@@ -56,7 +75,6 @@ if (!companion) {
   });
   child.on('close', (code) => { process.exitCode = code ?? 1; });
 } else {
-  const args = process.argv.slice(2);
   const before = args.includes('--write') && !args.includes('--background') ? snapshot() : null;
   const child = spawn(process.execPath, [companion, 'task', ...args], {
     stdio: ['pipe', 'inherit', 'pipe'], windowsHide: true,
@@ -80,8 +98,7 @@ if (!companion) {
     if (code === 0) {
       const thread = stderr.split(/\r?\n/).find((line) => line.includes('[codex] Thread ready ('));
       if (thread) process.stdout.write(`${thread}\n`);
-      const after = before && snapshot();
-      if (after) process.stdout.write(changeReport(before, after));
+      reportChanges(before);
     } else {
       const lines = stderr.match(/[^\n]*\n|[^\n]+$/g) || [];
       process.stderr.write(lines.slice(-20).join(''));
