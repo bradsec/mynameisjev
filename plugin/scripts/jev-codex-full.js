@@ -141,6 +141,11 @@ module.exports = async function run(args) {
   if (flags.model !== undefined && !/^[a-zA-Z0-9][a-zA-Z0-9_.:/-]{0,127}$/.test(flags.model)) throw new Error('Invalid model.');
   if (flags.effort !== undefined && !TASK_EFFORTS.includes(flags.effort)) throw new Error('Invalid effort.');
   const id = flags['jev-full-job'];
+  // Checked for every launch path, not only by the caller that picked this
+  // module. A background child checks inside the try below so its job still
+  // records an exit code.
+  const allowed = () => st.readState().codexFullAccess === true;
+  if (!id && !allowed()) throw new Error('Full access is disabled.');
   const file = threadFile();
   if (!id && flags.background) {
     resumeThread(flags, file);
@@ -150,7 +155,7 @@ module.exports = async function run(args) {
   const events = id ? fs.openSync(path.join(dir, 'events.jsonl'), 'wx') : null;
   let code = 1;
   try {
-    if (id && st.readState().codexFullAccess !== true) throw new Error('Full access is disabled.');
+    if (!allowed()) throw new Error('Full access is disabled.');
     code = await execute(flags, dir, events, file, resumeThread(flags, file));
     return code;
   } finally {

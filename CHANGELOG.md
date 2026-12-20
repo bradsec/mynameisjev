@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.3.48
+
+- The full-access runner checks that full access is on before every launch,
+  not only when the wrapper routes a task to it, so no other caller can start
+  an unsandboxed Codex task while full access is off.
+
 ## 0.3.47
 
 - `/mynameisjev:codex access full` lets Codex `--write` tasks use your full

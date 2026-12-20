@@ -234,3 +234,21 @@ test('full background jobs save events, status and result, including failures', 
   assert.equal(fs.existsSync(old), false);
   assert.equal(invoke(['result', 'jevfull-../../other']).status, 1);
 });
+
+test('the full-access module refuses to run codex when full access is off, whoever calls it', () => {
+  const { access, data } = fullRunner();
+  access(false);
+  const home = path.dirname(data);
+  const script = `require(${JSON.stringify(path.join(__dirname, '../plugin/scripts/jev-codex-full.js'))})(process.argv.slice(1))` +
+    '.then(() => process.exit(0), (e) => { console.error(e.message); process.exit(1); });';
+  for (const flags of [['--write'], ['--write', '--background']]) {
+    const result = spawnSync(process.execPath, ['-e', script, '--', ...flags], {
+      encoding: 'utf8', input: 'brief', cwd: home, timeout: 10000,
+      env: { ...process.env, CLAUDE_CONFIG_DIR: home, PATH: home + path.delimiter + process.env.PATH },
+    });
+    assert.equal(result.status, 1, flags.join(' '));
+    assert.match(result.stderr, /Full access is disabled/);
+    assert.equal(fs.existsSync(path.join(home, 'call.json')), false, 'codex never ran');
+    assert.equal(fs.existsSync(path.join(data, 'codex-full-jobs')), false, 'no job launched');
+  }
+});
