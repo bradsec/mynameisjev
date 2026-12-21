@@ -169,7 +169,7 @@ Bars are left out there; the colored percentages carry the same signal:
 ```
 CTX 57% · 5H 33% ↺20:30 · 7D 92% ↺Sat
 CODEX 5H 100% ↺19:46 · 7D 72% ↺Fri
-Opus 5.5 · JEV ✓ · main ~1 ↑7 · $ 8.49
+Opus 5.6 · JEV ✓ · main ~1 ↑7 · $ 8.49
 ```
 
 A fourth row appears only while a Codex task runs or just after it ends.
