@@ -5,10 +5,10 @@
 // applies it, so no new third-party code runs without the user choosing to.
 //
 // Scope:
-// - Claude plugins: only marketplaces without Claude Code's own background
-//   auto-update (claude-plugins-official has it on by default; third-party
-//   marketplaces default to off). Versions resolve the way Claude Code does:
-//   plugin.json version, then the marketplace entry's version, then the git
+// - Claude plugins: the daily check covers only marketplaces without Claude
+//   Code's own background auto-update (claude-plugins-official has it on by
+//   default; third-party marketplaces default to off). /mynameisjev:update
+//   covers all. Versions resolve the way Claude Code does: plugin.json version, then the marketplace entry's version, then the git
 //   commit of the plugin's source.
 // - Codex CLI (only when Codex is available): installed version vs the
 //   latest openai/codex GitHub release.
@@ -97,7 +97,12 @@ async function latestPluginVersion(marketplace, name, install) {
     const manifest = readJson(path.join(mdir, src, '.claude-plugin', 'plugin.json'));
     if (manifest && manifest.version) return { latest: manifest.version, compare: 'version' };
     if (entry.version) return { latest: entry.version, compare: 'version' };
-    return { latest: short(await run('git', ['-C', mdir, 'rev-parse', 'HEAD'])), compare: 'sha' };
+    // Claude Code downloads the official marketplace without git and records
+    // its commit in .gcs-sha.
+    let head;
+    try { head = fs.readFileSync(path.join(mdir, '.gcs-sha'), 'utf8').trim(); }
+    catch (e) { head = await run('git', ['-C', mdir, 'rev-parse', 'HEAD']); }
+    return { latest: short(head), compare: 'sha' };
   }
   // Remote sources: plugin.json lives in the remote repo, so compare the
   // commit the marketplace pins (or the remote HEAD) with the installed one.
@@ -118,7 +123,10 @@ async function latestPluginVersion(marketplace, name, install) {
   return null;
 }
 
-async function checkClaudePlugins() {
+const autoUpdates = (known, marketplace) => OFFICIAL_AUTO_UPDATE.has(marketplace) || known[marketplace]?.autoUpdate === true;
+
+// `all` includes marketplaces Claude Code updates by itself.
+async function checkClaudePlugins(all) {
   const updates = [];
   const errors = [];
   const installed = (readJson(path.join(pluginsDir, 'installed_plugins.json')) || {}).plugins || {};
@@ -126,7 +134,7 @@ async function checkClaudePlugins() {
   const byMarketplace = {};
   for (const [id, entries] of Object.entries(installed)) {
     const marketplace = id.split('@')[1];
-    if (!marketplace || OFFICIAL_AUTO_UPDATE.has(marketplace) || (known[marketplace] && known[marketplace].autoUpdate === true)) continue;
+    if (!marketplace || (!all && autoUpdates(known, marketplace))) continue;
     (byMarketplace[marketplace] = byMarketplace[marketplace] || []).push([id, entries[0]]);
   }
   for (const [marketplace, members] of Object.entries(byMarketplace)) {
@@ -146,7 +154,7 @@ async function checkClaudePlugins() {
         // plugin can also switch schemes, e.g. from a commit SHA to "2.7.0".
         const behind = found.compare === 'sha' ? !sameSha(current, found.latest) : String(current) !== String(found.latest);
         if (behind) {
-          updates.push({ kind: 'plugin', name: id, current: found.compare === 'sha' ? short(current) : current, latest: found.latest, apply: ['claude', ['plugin', 'update', id]] });
+          updates.push({ kind: 'plugin', name: id, current: found.compare === 'sha' ? short(current) : current, latest: found.latest, apply: ['claude', ['plugin', 'update', id]], ...(autoUpdates(known, marketplace) ? { auto: true } : {}) });
         }
       } catch (e) {
         errors.push(`${id}: ${e.message}`);
@@ -187,10 +195,13 @@ async function checkPluginPairs() {
 }
 
 // Run every check and save the result. Individual failures are recorded,
-// not thrown, so one unreachable source does not hide the others.
-async function runCheck() {
+// not thrown, so one unreachable source does not hide the others. `all` is for
+// checks the user asked for: Claude Code's background update can lag a release.
+// Those extra updates are returned but not saved, so the daily notice does not
+// repeat what Claude Code will apply.
+async function runCheck({ all = false } = {}) {
   const result = { checkedAt: Date.now(), updates: [], missing: [], errors: [] };
-  const plugins = await checkClaudePlugins();
+  const plugins = await checkClaudePlugins(all);
   result.updates.push(...plugins.updates);
   result.errors.push(...plugins.errors);
   try {
@@ -209,7 +220,7 @@ async function runCheck() {
       result.errors.push(`${label}: ${e.message}`);
     }
   }
-  fs.writeFileSync(cachePath, JSON.stringify(result, null, 2));
+  fs.writeFileSync(cachePath, JSON.stringify({ ...result, updates: result.updates.filter((u) => !u.auto) }, null, 2));
   return result;
 }
 
@@ -240,11 +251,12 @@ function describe(u) {
   return `${u.name} ${u.current} -> ${u.latest}${u.manual ? ` (update by hand: ${u.manual})` : ''}`;
 }
 
-// Apply every update that has a command, then re-check. Returns report lines.
+// Check afresh (the daily result can be a day old), then apply every update
+// that has a command. Returns report lines.
 async function applyUpdates() {
-  const cache = readCache() || (await runCheck());
-  const lines = [];
-  for (const u of cache.updates) {
+  const found = await runCheck({ all: true });
+  const lines = found.errors.map((e) => `check failed: ${e}`);
+  for (const u of found.updates) {
     if (!u.apply) {
       lines.push(`skipped ${describe(u)}`);
       continue;
@@ -256,13 +268,15 @@ async function applyUpdates() {
       lines.push(`failed ${u.name}: ${e.message}`);
     }
   }
-  if (lines.length === 0) lines.push('Everything is up to date.');
+  if (found.updates.length === 0) lines.push(lines.length ? 'No updates found, but some checks failed.' : 'Everything is up to date.');
   // Codex's shared app-server loads plugins and runs the binary it started
   // with, so restart it after any Codex plugin or CLI update.
-  if (lines.some((l) => l.startsWith('updated')) && cache.updates.some((u) => u.apply && u.apply[0] === 'codex')) {
+  const applied = lines.some((l) => l.startsWith('updated'));
+  if (applied && found.updates.some((u) => u.apply && u.apply[0] === 'codex')) {
     lines.push(await plugins.restartCodexRuntime());
   }
-  await runCheck();
+  // Clears what was applied from the daily notice.
+  if (applied) await runCheck();
   return lines;
 }
 

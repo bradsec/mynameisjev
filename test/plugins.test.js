@@ -104,3 +104,67 @@ test('update cache omits remote credentials and failed git arguments', async (t)
   assert.doesNotMatch(stored, /user:pass|secret-path/);
   assert.match(stored, /git ls-remote failed/);
 });
+
+test('a marketplace copy without git is compared by its recorded commit', async (t) => {
+  const pluginsDir = path.join(tmp, 'plugins');
+  const dir = path.join(pluginsDir, 'marketplaces', 'claude-plugins-official');
+  fs.mkdirSync(path.join(dir, '.claude-plugin'), { recursive: true });
+  fs.writeFileSync(path.join(dir, '.claude-plugin', 'marketplace.json'), JSON.stringify({ plugins: [{ name: 'same', source: './a' }, { name: 'behind', source: './b' }] }));
+  fs.writeFileSync(path.join(dir, '.gcs-sha'), `${'a'.repeat(40)}\n`);
+  fs.writeFileSync(path.join(pluginsDir, 'installed_plugins.json'), JSON.stringify({ plugins: {
+    'same@claude-plugins-official': [{ version: 'a'.repeat(12), gitCommitSha: 'a'.repeat(40) }],
+    'behind@claude-plugins-official': [{ version: 'b'.repeat(12), gitCommitSha: 'b'.repeat(40) }],
+  } }));
+  t.mock.method(codex, 'codexAvailable', () => false);
+  t.mock.method(plugins, 'pluginPairs', async () => []);
+  t.mock.method(exec, 'run', async (cmd) => {
+    if (cmd === 'claude') return '';
+    throw new Error('not a git repository');
+  });
+  const found = await updates.runCheck({ all: true });
+  assert.deepEqual(found.errors, []);
+  assert.deepEqual(found.updates.map((u) => u.name), ['behind@claude-plugins-official']);
+  fs.rmSync(dir, { recursive: true });
+});
+
+test('an explicit update checks afresh and covers auto-updating marketplaces', async (t) => {
+  const pluginsDir = path.join(tmp, 'plugins');
+  const installed = (version) => fs.writeFileSync(path.join(pluginsDir, 'installed_plugins.json'), JSON.stringify({ plugins: {
+    'tool@auto': [{ version }], 'helper@claude-plugins-official': [{ version }],
+  } }));
+  for (const [market, name] of [['auto', 'tool'], ['claude-plugins-official', 'helper']]) {
+    const dir = path.join(pluginsDir, 'marketplaces', market, '.claude-plugin');
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(path.join(dir, 'marketplace.json'), JSON.stringify({ plugins: [{ name, version: '2.0.0', source: './p' }] }));
+  }
+  fs.writeFileSync(path.join(pluginsDir, 'known_marketplaces.json'), JSON.stringify({ auto: { autoUpdate: true } }));
+  installed('1.0.0');
+  let calls = [];
+  let refreshFails = false;
+  t.mock.method(codex, 'codexAvailable', () => false);
+  t.mock.method(plugins, 'pluginPairs', async () => []);
+  t.mock.method(exec, 'run', async (cmd, args) => {
+    if (cmd === 'rtk') throw new Error('not installed');
+    calls.push(args.join(' '));
+    if (refreshFails && args[1] === 'marketplace') throw new Error('offline');
+    if (args[1] === 'update') installed('2.0.0');
+    return '';
+  });
+
+  assert.deepEqual((await updates.runCheck()).updates, [], 'the daily check leaves them to Claude Code');
+  assert.deepEqual(calls, []);
+
+  const all = await updates.runCheck({ all: true });
+  assert.deepEqual(all.updates.map((u) => u.name), ['tool@auto', 'helper@claude-plugins-official']);
+  assert.deepEqual(updates.readCache().updates, [], 'the daily notice does not repeat them');
+
+  // The cache says nothing is behind; the update must not trust it.
+  calls = [];
+  assert.deepEqual(await updates.applyUpdates(), ['updated tool@auto 1.0.0 -> 2.0.0', 'updated helper@claude-plugins-official 1.0.0 -> 2.0.0']);
+  assert.ok(calls.indexOf('plugin marketplace update auto') < calls.indexOf('plugin update tool@auto'));
+
+  assert.deepEqual(await updates.applyUpdates(), ['Everything is up to date.']);
+  refreshFails = true;
+  const failed = await updates.applyUpdates();
+  assert.deepEqual(failed, ['check failed: marketplace auto: offline', 'check failed: marketplace claude-plugins-official: offline', 'No updates found, but some checks failed.']);
+});

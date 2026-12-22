@@ -528,9 +528,9 @@ async function transferCommand([arg]) {
 async function updateCommand([arg]) {
   if (toggle('updates', 'Daily update check', arg)) return;
   if (arg === '--check') {
-    console.log('Checking (refreshes third-party marketplaces, may take a minute)...');
-    const r = await updates.runCheck();
-    if (r.updates.length === 0) console.log('Everything checked is up to date.');
+    console.log('Checking (refreshes plugin marketplaces, may take a minute)...');
+    const r = await updates.runCheck({ all: true });
+    if (r.updates.length === 0) console.log(r.errors.length ? 'No updates found, but some checks failed.' : 'Everything checked is up to date.');
     r.updates.forEach((u) => console.log(`  ${updates.describe(u)}`));
     (r.missing || []).forEach((m) => console.log(`  not active: ${m} (use codex plugin add <id> if wanted)`));
     r.errors.forEach((e) => console.log(`  check failed: ${e}`));

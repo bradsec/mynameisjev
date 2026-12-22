@@ -42,7 +42,8 @@ function claudePlugins() {
 
 // Map of Codex plugin id -> { status, version } from `codex plugin list`.
 async function codexPlugins() {
-  const out = await run('codex', ['plugin', 'list']);
+  // Lists the whole remote catalog: 4.8 MB in December 2026.
+  const out = await run('codex', ['plugin', 'list'], { maxBuffer: 64 * 1024 * 1024 });
   const map = {};
   for (const line of out.split('\n')) {
     const m = line.match(/^(\S+@\S+)\s+(installed, enabled|installed, disabled|not installed)(?:\s+(\S+))?(?:\s|$)/);

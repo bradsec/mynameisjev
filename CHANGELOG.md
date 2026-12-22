@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.4.1
+
+- `/mynameisjev:update` no longer says "Everything is up to date" when a new
+  release is out. It checks afresh instead of trusting the daily result, covers
+  marketplaces Claude Code auto-updates, and reports checks that failed.
+- Codex plugin checks work again: `codex plugin list` had outgrown the output
+  limit.
+
 ## 0.4.0
 
 - Claude's review of Codex work now rejects overbuilt code (needless
