@@ -591,6 +591,20 @@ function getRemote(run) {
   return remoteUrl.replace(/^[^@/]+@([^:]+):/, '$1/').replace(/\.git$/, '');
 }
 
+// Short project name: the repo's (from the payload, the remote, or the folder
+// holding .git), else the directory's.
+function projectName(cwd, repo, git) {
+  const named = repo?.name || git?.remote?.split('/').pop();
+  if (named) return named;
+  if (git) {
+    for (let d = cwd; ; d = path.dirname(d)) {
+      if (fs.existsSync(path.join(d, '.git'))) return path.basename(d);
+      if (path.dirname(d) === d) break;
+    }
+  }
+  return path.basename(cwd);
+}
+
 // ── Account / plan ──────────────────────────────────────────────────────────
 // Account name and subscription plan are NOT in the statusLine JSON payload
 // (open feature requests anthropics/claude-code#24679, #26219). They live in
@@ -771,6 +785,7 @@ process.stdin.on('end', () => {
     } else if (git?.remote) {
       remoteLabel = git.remote;
     }
+    const project = projectName(path.resolve(gitCwd), repo, git);
     if (git) {
       // Branch: always shown
       gitPart = `${cyan(bold('GIT'))} ${white(git.branch)}`;
@@ -862,25 +877,25 @@ process.stdin.on('end', () => {
 
     let rows;
     if (line1 !== null) {
-      // Line 2: dir (+ remote) · git · tokens · cost · cache; the remote goes
-      // first when it doesn't fit, then the line wraps.
+      // Line 2: dir + remote · git · tokens · cost · cache; when that doesn't
+      // fit, the repo name replaces dir + remote, then the line wraps.
       const line2For = (withRemote) => {
-        const dirPart = white(dirname) + (withRemote && remoteLabel ? dotSep + mutedGray(remoteLabel) : '');
+        const dirPart = withRemote ? white(dirname) + (remoteLabel ? dotSep + mutedGray(remoteLabel) : '') : white(project);
         return [dirPart, gitPart, prPart, tokenPart, costPart, cachePart].filter(Boolean).join(dotSep);
       };
       const line2 = fitLine([line2For(true), line2For(false)]);
       const fit = (parts) => (COLS ? flow(parts, COLS) : [parts.filter(Boolean).join(dotSep)]);
       rows = [
         line1,
-        ...(line2 !== null ? [line2] : fit([white(dirname), gitPart, prPart, tokenPart, costPart, cachePart])),
+        ...(line2 !== null ? [line2] : fit([white(project), gitPart, prPart, tokenPart, costPart, cachePart])),
         ...fit(codexParts(state, jobRunning, 6, codexCtx)),
         ...fit(jobParts),
       ];
     } else {
       // Narrow layout (a phone over SSH): a few fixed rows, most important
       // first, each shortened rather than wrapped, since Claude Code shows
-      // only so many rows. 1: Claude usage, 2: Codex usage, 3: model, router
-      // and project; then a Codex task while one runs or just ended. Each row
+      // only so many rows. 1: Claude usage, 2: Codex usage, 3: project name,
+      // model, router and branch (the name goes last); then a Codex task while one runs or just ended. Each row
       // takes its first form that fits, else its last, cut with "…". No
       // bars: the colored percentage says the same, and phone fonts draw the
       // empty part of a bar as a dark block that reads as a gap.
@@ -899,10 +914,11 @@ process.stdin.on('end', () => {
       ];
       const codex = (bars, resets) => codexParts(state, jobRunning, bars, codexCtx, { compact: true, resets });
       const jevShort = jevPart ? jevPart.replace(/ \x1b\[[0-9;]*m→ [^\x1b]*\x1b\[0m$/, '') : null;
-      // "main ~1 ↑7"; a long branch keeps its start and end.
-      const branch = git && git.branch.length > 18 ? `${git.branch.slice(0, 10)}…${git.branch.slice(-7)}` : git?.branch;
+      // "main ~1 ↑7"; a long name or branch keeps its start and end.
+      const shorten = (s) => (s.length > 18 ? `${s.slice(0, 10)}…${s.slice(-7)}` : s);
+      const name = white(shorten(project));
       const gitShort = git
-        ? [white(branch),
+        ? [white(shorten(git.branch)),
            git.dirtyCount > 0 ? `${cyan(bold('~'))}${white(String(git.dirtyCount))}` : '',
            git.unpushed > 0 ? `${cyan(bold('↑'))}${white(String(git.unpushed))}` : '',
            git.behind > 0 ? `${cyan(bold('↓'))}${white(String(git.behind))}` : ''].filter(Boolean).join(' ')
@@ -911,11 +927,13 @@ process.stdin.on('end', () => {
         row([usage(0, true, true), usage(0, true, false), usage(0, false, false)]),
         row([codex(0, true), codex(0, false)]),
         row([
-          [softBlue(model) + effort, jevPart, gitShort, prPart, costPart],
-          [softBlue(model) + effort, jevShort, gitShort, costPart],
-          [softBlue(model), jevShort, gitShort, costPart],
-          [softBlue(model), jevShort, gitShort],
-          [softBlue(model), jevShort],
+          [name, softBlue(model) + effort, jevPart, gitShort, prPart, costPart],
+          [name, softBlue(model) + effort, jevShort, gitShort, costPart],
+          [name, softBlue(model), jevShort, gitShort, costPart],
+          [name, softBlue(model), jevShort, gitShort],
+          [name, softBlue(model), jevShort],
+          [name, softBlue(model)],
+          [name],
         ]),
         row([[codexTransferNote(state)]]),
         row([jobParts]),

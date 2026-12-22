@@ -162,14 +162,16 @@ The rest of this section describes Jev's own status line. It follows
 [`NO_COLOR`](https://no-color.org), and on narrow terminals it drops the
 account name first, then shortens the usage bars. On phone-width terminals
 (an SSH app on a phone, for example) it switches to a short layout: Claude
-usage, Codex usage, then model, router and branch, each on one row that
-shortens itself (reset times, effort and cost go first) instead of wrapping.
+usage, Codex usage, then project, model, router and branch, each on one row
+that shortens itself (reset times, effort and cost go first) instead of
+wrapping. The project is the repo name, or the directory name outside git, and
+is the last thing dropped from its row.
 Bars are left out there; the colored percentages carry the same signal:
 
 ```
 CTX 57% · 5H 33% ↺20:30 · 7D 92% ↺Sat
 CODEX 5H 100% ↺19:46 · 7D 72% ↺Fri
-Opus 5.6 · JEV ✓ · main ~1 ↑7 · $ 8.49
+my-app · Opus 5.6 · JEV ✓ · main ~1 ↑7
 ```
 
 A fourth row appears only while a Codex task runs or just after it ends.
@@ -569,13 +571,19 @@ instead.
 With review on (the default), Claude checks Codex's work cheaply when it
 returns: it reads `git diff --stat` and the diff of the changed files, not
 whole files, checks that every change traces to the brief, rejects
-out-of-scope changes, reads what new tests assert, and runs the smallest
-relevant check. It fixes small issues itself (about 10 lines or fewer) and
+out-of-scope changes and overbuilt code (needless
+abstraction), reads what new tests assert, and runs the smallest
+relevant check. It checks Codex's recommendations against the code before
+adopting them. It fixes small issues itself (about 10 lines or fewer) and
 sends larger ones back to Codex as a follow-up brief. After two send-backs
 on the same task it stops and reports to you. With `/mynameisjev:enforce on`, Claude's own edits are
 allowed again once a foreground Codex task returns or a background task's
 result is read. `/mynameisjev:review off` turns review off for the current
 session; `/mynameisjev:review --default off` for new sessions.
+
+The review runs on the session's own model. When a prompt is routed to Codex
+in a session on a model below Opus, Jev tells you once that `/model opus`
+gives a stronger final review.
 
 ### Prefer Codex
 

@@ -180,6 +180,8 @@ test('codex notes: Claude writes the brief, has the final say, and reviews when 
   assert.match(on.note, /Verify with \(check and expected result\)/);
   assert.match(on.note, /checks and results \(including failed or skipped\)/);
   assert.match(on.note, /each hunk must trace to the brief; reject out-of-scope changes/);
+  assert.match(on.note, /reject out-of-scope changes and overbuilt code/);
+  assert.match(on.note, /Check advice against the code/);
   assert.match(on.note, /read what new tests assert/);
   assert.match(on.note, /After two send-backs per task, stop and report to the user/);
   assert.match(on.note, /jev-codex-run\.js" --model \S+ --effort \S+ <<'(JEV_BRIEF_[a-f0-9]+)'\n<the brief>\n\1\n/, 'brief goes on stdin, not as a quoted argument');
@@ -211,6 +213,7 @@ test('codex notes: Claude writes the brief, has the final say, and reviews when 
   assert.match(off.note, /--resume-last/, 'follow-ups keep the Codex thread without review too');
   assert.doesNotMatch(off.note, /git diff --stat/);
   assert.doesNotMatch(off.note, /After two send-backs/);
+  assert.doesNotMatch(off.note, /overbuilt/);
 });
 
 test('codex notes: tell Codex to use rtk only when it is installed', () => {

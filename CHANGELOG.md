@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.4.0
+
+- Claude's review of Codex work now rejects overbuilt code (needless
+  abstraction) as well as out-of-scope changes, and checks Codex's
+  recommendations against the code before adopting them.
+- Jev tells you once per session when a model below Opus will review Codex's
+  work.
+- The status line shows the repo name, or the directory name outside git, at
+  every terminal width. On phone widths it leads the third row.
+
 ## 0.3.48
 
 - The full-access runner checks that full access is on before every launch,

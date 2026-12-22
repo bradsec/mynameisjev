@@ -588,10 +588,21 @@ const RTK_BRIEF = 'RTK is installed: tell Codex to prefix its shell commands wit
 // has no hook to add the prefix for it.
 const brief = () => (sync.rtkBinary() ? `${BRIEF} ${RTK_BRIEF}` : BRIEF);
 const reviewRule = (fullAccess) => 'Review the diff the wrapper prints after --write tasks (git diff only for background tasks or a cut diff), not whole files: ' +
-  'each hunk must trace to the brief; reject out-of-scope changes; read what new tests assert; run the final relevant check yourself. ' +
-  'Weigh Notes for the lead: act on each or tell the user why not. ' +
-  `Fix issues of about 10 lines or fewer yourself; otherwise send back with ${fullAccess ? '--write --resume-last for full-access tasks, --resume-last for others' : '--resume-last'}. ` +
+  'each hunk must trace to the brief; reject out-of-scope changes and overbuilt code (needless abstraction); read what new tests assert; run the final relevant check yourself. ' +
+  'Check advice against the code. Weigh Notes for the lead: act on each or tell the user why not. ' +
+  `Fix issues under ~10 lines yourself; else send back with ${fullAccess ? '--write --resume-last for full-access tasks, --resume-last for others' : '--resume-last'}. ` +
   'After two send-backs per task, stop and report to the user. Give a one- or two-line outcome.';
+
+// The user notice for a session on a model below Opus that is about to review
+// Codex work, or null. Once per session and model; only the user can switch
+// models, so it does not go to Claude.
+function reviewerNotice(state, sessionId, family) {
+  if (!sessionId || !family || MODEL_RANK[family] >= MODEL_RANK.opus) return null;
+  if (state.sessions?.[sessionId]?.reviewerNote === family) return null;
+  st.putSessionSetting(state, sessionId, 'reviewerNote', family);
+  return `Jev: Claude reviews Codex's work on this session's model (${family}). /model opus gives a stronger final review.`;
+}
+
 const DIRECT_ASK = 'If the user\'s message explicitly asks you (Claude) to do the work yourself, do it here instead.';
 // After the first Codex note of a session (or since its last compaction) the
 // full brief and review text is already in Claude's context, so later notes
@@ -1021,6 +1032,12 @@ function main() {
       const guided = st.guidedFor(state, sessionId, review);
       const codexOpts = { review, guided, codexFullAccess: state.codexFullAccess === true, codexLimits: state.codexLimits, cwd };
       const helperGuided = st.helperGuidedFor(state, sessionId);
+      // For every note that routes work to Codex.
+      const markCodexNote = () => {
+        st.markGuided(state, sessionId, review);
+        const notice = review && reviewerNotice(state, sessionId, sessionFamily);
+        if (notice) notices.push(notice);
+      };
 
       // Overrides need no Jev call, so they work without a key and in
       // projects that turn sizing off.
@@ -1031,7 +1048,7 @@ function main() {
       const applyOverride = (request, count) => {
         const o = overrideAdvice(request, { sessionFamily, codexNow, codexCache, overrides: state.codexTiers, helperGuided, ...codexOpts });
         count(o);
-        if (o.route[0] === 'codex') st.markGuided(state, sessionId, review);
+        if (o.route[0] === 'codex') markCodexNote();
         else if (o.route[2] === 'suggested') st.markHelperGuided(state, sessionId);
         setRoute(state, ...o.route, sessionId, o.effort);
         state.lastSilent = null;
@@ -1116,7 +1133,7 @@ function main() {
         const companion = codex.companionPath();
         if ((isLow || prefer === 'codex') && codexNow.ok && companion && !askedClaude(result) && unsureHasSteps(result)) {
           setRoute(state, 'codex', 'steps', 'suggested', sessionId);
-          st.markGuided(state, sessionId, review);
+          markCodexNote();
           writeState(state);
           output.hookSpecificOutput = { hookEventName: 'UserPromptSubmit', additionalContext: subStepAdvice(isLow ? claude : null, companion, codexOpts) };
         }
@@ -1147,7 +1164,7 @@ function main() {
         if (advice.note) {
           if (advice.codex) {
             state.stats.codex += 1;
-            st.markGuided(state, sessionId, review);
+            markCodexNote();
           } else {
             state.stats.helper += 1;
             st.markHelperGuided(state, sessionId);

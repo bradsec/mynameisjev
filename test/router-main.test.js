@@ -91,7 +91,7 @@ global.fetch = async (url, opts) => {
 };
 `);
 
-function run(prompt, { key = 'sk-test', config, state: over = {}, keepState = false, size, model, contained = true, self = false, shift = false, session = 's1' } = {}) {
+function run(prompt, { key = 'sk-test', config, state: over = {}, keepState = false, size, model, contained = true, self = false, shift = false, session = 's1', sessionModel } = {}) {
   if (!keepState) fs.writeFileSync(path.join(dataDir, 'state.json'), JSON.stringify({ enabled: true, ...over }));
   const cfg = path.join(project, '.claude', 'mynameisjev.json');
   if (config === undefined) fs.rmSync(cfg, { force: true });
@@ -106,7 +106,9 @@ function run(prompt, { key = 'sk-test', config, state: over = {}, keepState = fa
   if (!contained) env.JEV_STUB_CONTEXT = '1';
   if (self) env.JEV_STUB_SELF = '1';
   if (shift) env.JEV_STUB_SHIFT = '1';
-  const input = JSON.stringify({ prompt, session_id: session, cwd: project });
+  const transcript = path.join(tmp, 'transcript.jsonl');
+  if (sessionModel) fs.writeFileSync(transcript, JSON.stringify({ type: 'assistant', timestamp: new Date().toISOString(), message: { model: sessionModel } }) + '\n');
+  const input = JSON.stringify({ prompt, session_id: session, cwd: project, ...(sessionModel ? { transcript_path: transcript } : {}) });
   const out = execFileSync(process.execPath, ['--require', stub, script], { input, env }).toString();
   const bodies = fs.existsSync(sent) ? fs.readFileSync(sent, 'utf8').trim().split('\n').map((l) => JSON.parse(l)) : [];
   const state = JSON.parse(fs.readFileSync(path.join(dataDir, 'state.json'), 'utf8'));
@@ -461,5 +463,24 @@ test('switching Codex access mode repeats the full guidance in the same session'
     assert.match(full.out.hookSpecificOutput.additionalContext, /--write --resume-last/);
     const again = run(prompt, { state: { ...full.state, codexFullAccess: false } });
     assert.match(again.out.hookSpecificOutput.additionalContext, /Codex may have no network/);
+  });
+});
+
+test('a session below Opus is told once that it will review the Codex work', () => {
+  withCodex(() => {
+    const ask = (over) => run('+codex fix the parser', { sessionModel: 'claude-sonnet-5-6', ...over }).out.systemMessage || '';
+    const warned = /Claude reviews Codex's work on this session's model \(sonnet\).*\/model opus/;
+    assert.match(ask(), warned);
+    assert.doesNotMatch(ask({ keepState: true }), warned, 'once per session');
+    assert.match(ask({ keepState: true, session: 's2' }), warned);
+    // The sized route and the sub-step route warn too.
+    for (const over of [{}, { size: { choice: 'large', confidence: 0.9 }, contained: false }, { size: { choice: 'large', confidence: 0.1 }, contained: false }]) {
+      const r = run('Refactor the parser and its callers across the project.', { sessionModel: 'claude-sonnet-5-6', state: { prefer: 'codex' }, ...over });
+      assert.strictEqual(r.state.route.target === 'codex', warned.test(r.out.systemMessage || ''), JSON.stringify(over));
+      if (!over.size || over.size.confidence > 0.5) assert.strictEqual(r.state.route.target, 'codex');
+    }
+    for (const over of [{ sessionModel: 'claude-opus-5-6' }, { sessionModel: 'claude-fable-5-2' }, { sessionModel: undefined }, { state: { review: false } }]) {
+      assert.doesNotMatch(ask(over), /Claude reviews Codex's work/, JSON.stringify(over));
+    }
   });
 });

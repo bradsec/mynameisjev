@@ -414,7 +414,7 @@ async function reviewCommand(args) {
   console.log(isDefault ? `Review of Codex work, default for new sessions: ${onOff(review)}.`
     : `Review of Codex work, this session: ${onOff(review)} (default for new sessions: ${onOff(state.review !== false)}).`);
   console.log(review
-    ? 'When Codex returns, Claude reads the diff and runs the smallest relevant check, fixes small issues itself, and sends larger ones back to Codex.'
+    ? 'When Codex returns, Claude reads the diff, rejects out-of-scope or overbuilt code, checks recommendations against the code and runs the smallest relevant check. It fixes small issues itself, and sends larger ones back to Codex.'
     : 'Claude reports what Codex returns without reviewing it.');
   if (!codex.codexAvailable()) console.log('WARNING: Codex is not available (needs the codex plugin enabled and the codex CLI on PATH), so there is no Codex work to review.');
 }
