@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.4.2
+
+- A hung `codex plugin list` no longer holds up `/mynameisjev:update` for two
+  minutes: Jev gives up after 20 seconds and says the check timed out.
+
 ## 0.4.1
 
 - `/mynameisjev:update` no longer says "Everything is up to date" when a new

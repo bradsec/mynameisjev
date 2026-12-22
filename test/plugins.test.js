@@ -56,6 +56,18 @@ test('plugin pairs match enabled Claude names to Codex marketplaces without inst
   assert.match(plugins.describePair(pairs[4]), /enable it in Codex/);
 });
 
+test('a slow Codex catalog is given up on well before the slash command limit', async (t) => {
+  let timeout;
+  t.mock.method(codex, 'codexAvailable', () => true);
+  t.mock.method(exec, 'run', async (cmd, args, opts) => { timeout = opts.timeout; return listing; });
+  await plugins.pluginPairs();
+  assert.ok(timeout <= 30000, `${timeout} ms`);
+});
+
+test('a command that runs out of time says so', async () => {
+  await assert.rejects(exec.run(process.execPath, ['-e', 'setTimeout(() => {}, 20000)'], { timeout: 300 }), /failed: timed out after 0\.3s$/);
+});
+
 test('plugin pairs are empty without Codex and never invoke it', async (t) => {
   t.mock.method(codex, 'codexAvailable', () => false);
   t.mock.method(exec, 'run', () => assert.fail('Codex must not run'));

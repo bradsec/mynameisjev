@@ -42,8 +42,9 @@ function claudePlugins() {
 
 // Map of Codex plugin id -> { status, version } from `codex plugin list`.
 async function codexPlugins() {
-  // Lists the whole remote catalog: 4.8 MB in December 2026.
-  const out = await run('codex', ['plugin', 'list'], { maxBuffer: 64 * 1024 * 1024 });
+  // Fetches the whole remote catalog (4.8 MB in December 2026). Usually about a
+  // second, but it can hang, and slash commands only get 120 s in all.
+  const out = await run('codex', ['plugin', 'list'], { maxBuffer: 64 * 1024 * 1024, timeout: 20000 });
   const map = {};
   for (const line of out.split('\n')) {
     const m = line.match(/^(\S+@\S+)\s+(installed, enabled|installed, disabled|not installed)(?:\s+(\S+))?(?:\s|$)/);

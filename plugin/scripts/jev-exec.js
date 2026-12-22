@@ -70,7 +70,9 @@ function run(cmd, args, opts = {}) {
       return;
     }
     execFile(inv.file, inv.args, inv.opts, (err, stdout, stderr) => {
-      if (err) reject(new Error(`${cmd} ${args.join(' ')} failed: ${(stderr || err.message).trim().split('\n').pop()}`));
+      // A timeout kill has no code; an output overflow does.
+      const timedOut = err && err.killed && !err.code;
+      if (err) reject(new Error(`${cmd} ${args.join(' ')} failed: ${timedOut ? `timed out after ${inv.opts.timeout / 1000}s` : (stderr || err.message).trim().split('\n').pop()}`));
       else resolve(stdout);
     });
   });
