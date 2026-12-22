@@ -228,7 +228,8 @@ test('a large process table is scanned once', async () => {
   assert.equal(result.killed.length, 180);
   // One read per process in the scan, one more per signalled process.
   assert.ok(statReads <= procs.length + result.killed.length, `${statReads} stat reads for ${procs.length} processes`);
-  assert.ok(ms < 1500, `took ${Math.round(ms)} ms`);
+  // The reaper only runs on Linux; elsewhere this times the runner's disk.
+  if (process.platform === 'linux') assert.ok(ms < 1500, `took ${Math.round(ms)} ms`);
 });
 
 test('the sample gap leaves the hook margin within its timeout', () => {
