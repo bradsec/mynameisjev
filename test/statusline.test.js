@@ -1,3 +1,4 @@
+delete process.env.OPENROUTER_API_KEY;
 const test = require('node:test');
 const assert = require('node:assert');
 const fs = require('fs');
@@ -6,6 +7,15 @@ const path = require('path');
 const { execFileSync } = require('child_process');
 
 const script = path.join(__dirname, '..', 'plugin', 'scripts', 'cc-statusline.js');
+const offline = path.join(__dirname, '..', 'plugin', 'scripts', 'jev-openrouter.js');
+const renderArgs = ['-e', `
+  const or = require(${JSON.stringify(offline)});
+  or.refreshInBackgroundIfStale = () => {
+    if (process.env.RECORD_OR === '1') require('fs').writeFileSync('refresh', 'called');
+  };
+  or.readCache = () => JSON.parse(process.env.OR_SAMPLE || 'null');
+  require(${JSON.stringify(script)});
+`];
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'jev-statusline-'));
 test.after(() => fs.rmSync(tmp, { recursive: true, force: true }));
 const claudeDir = path.join(tmp, 'claude');
@@ -18,7 +28,7 @@ function line1(state, key, input = '{"model":{"display_name":"Opus 5.5"}}') {
   const env = { ...process.env, CLAUDE_CONFIG_DIR: claudeDir, CODEX_HOME: path.join(tmp, 'codex'), COLUMNS: '1000' };
   delete env.OPENROUTER_API_KEY;
   if (key) env.OPENROUTER_API_KEY = key;
-  const out = execFileSync(process.execPath, [script], { input, env, cwd: tmp }).toString();
+  const out = execFileSync(process.execPath, renderArgs, { input, env, cwd: tmp }).toString();
   return out.split('\n')[0].replace(/\x1b\[[0-9;]*m/g, '');
 }
 
@@ -123,7 +133,7 @@ require(${JSON.stringify(script)});`;
 function line2(dir) {
   const env = { ...process.env, CLAUDE_CONFIG_DIR: claudeDir, CODEX_HOME: path.join(tmp, 'codex'), COLUMNS: '1000' };
   const input = JSON.stringify({ model: { display_name: 'Opus 5.5' }, cwd: dir, workspace: { current_dir: dir, repo: { owner: 'o', name: 'r' } } });
-  const out = execFileSync(process.execPath, [script], { input, env, cwd: dir }).toString();
+  const out = execFileSync(process.execPath, renderArgs, { input, env, cwd: dir }).toString();
   return out.split('\n')[1].replace(/\x1b\[[0-9;]*m/g, '');
 }
 
@@ -175,7 +185,7 @@ function render(state, input, extraEnv = {}) {
   delete env.NO_COLOR;
   env.COLUMNS = '1000';
   Object.assign(env, extraEnv);
-  return execFileSync(process.execPath, [script], { input: JSON.stringify(input), env, cwd: tmp }).toString();
+  return execFileSync(process.execPath, renderArgs, { input: JSON.stringify(input), env, cwd: tmp }).toString();
 }
 const plain = (t) => t.replace(/\x1b\[[0-9;]*m/g, '');
 const later = Math.floor(Date.now() / 1000) + 3600;
@@ -223,7 +233,7 @@ test('phone-width terminals: a few short rows, usage first, every row fits', () 
   assert.match(plain(render({ enabled: true }, busy, { COLUMNS: '40' })), /^CTX 40% · 5H 95% ↺\d\d:\d\d · 7D 20%$/m);
   // No bars on phone widths, even when they would fit.
   assert.match(plain(render({ enabled: true }, input, { COLUMNS: '66' })), /^CTX 40% · 5H 95%/);
-  assert.match(plain(render({ enabled: true }, input, { COLUMNS: '70' })), /\[medium\] · JEV on .*\$ 1\.50/);
+  assert.match(plain(render({ enabled: true }, input, { COLUMNS: '70' })), /\[medium\] · JEV on .*US\$1\.50/);
 });
 
 test('narrow terminals name the repo, or the directory outside git', () => {
@@ -311,4 +321,46 @@ test('records the session effort level for the router, only on change', () => {
   assert.strictEqual(JSON.parse(fs.readFileSync(file, 'utf8')).e1.at, saved.e1.at);
   line1({ enabled: true }, 'k', JSON.stringify({ model: { display_name: 'Opus 5.5' }, session_id: 'e1', effort: { level: 'low' } }));
   assert.strictEqual(JSON.parse(fs.readFileSync(file, 'utf8')).e1.level, 'low');
+});
+
+function costLine(claude, spend, balance, env = {}, enabled = true, project_dir) {
+  const input = { ...busy, cost: { total_cost_usd: claude }, workspace: { project_dir, current_dir: path.join(tmp, 'd'.repeat(100)), repo: { name: 'app', owner: 'o' } } };
+  return plain(render({ enabled }, input, {
+    OR_SAMPLE: JSON.stringify({ balance, spend, rates: { AUD: 2 } }), ...env,
+  }));
+}
+
+test('one combined cost follows the balance and survives as a bare amount when space runs out', () => {
+  const wide = costLine(1.5, 0.55, 4).split('\n')[1];
+  assert.match(wide, /OR A\$8\.00 left · A\$4\.10 session/);
+  assert.doesNotMatch(wide, /\$ 1\.50/);
+  for (const n of [50, wide.length]) {
+    const compact = costLine(1.5, 0.55, 4, { COLUMNS: String(n) });
+    assert.match(compact, /A\$4\.10/);
+    assert.doesNotMatch(compact, /OR | session/);
+    assert.equal(compact, costLine(1.5, 0.55, null, { COLUMNS: String(n) }));
+  }
+});
+
+test('missing shares count as zero and the display threshold precedes rounding', () => {
+  assert.match(costLine(1, null, null), /A\$2\.00/);
+  assert.match(costLine(undefined, 0.005, 4), /A\$0\.01 session/);
+  const tiny = costLine(0.002, 0.002, 4);
+  assert.match(tiny, /OR A\$8\.00 left/);
+  assert.doesNotMatch(tiny, /session|0\.01|\$ 0/);
+});
+
+test('inactive router keeps Claude USD only and never refreshes', () => {
+  const record = path.join(tmp, 'refresh');
+  const dir = path.join(tmp, 'bad-project');
+  fs.mkdirSync(path.join(dir, '.claude'), { recursive: true });
+  for (const [enabled, key, config] of [[false, 'k'], [true, ''], [true, 'k', '{'], [true, 'k', '{"router":false}']]) {
+    const env = { OPENROUTER_API_KEY: key, RECORD_OR: '1' };
+    if (config) fs.writeFileSync(path.join(dir, '.claude', 'mynameisjev.json'), config);
+    const line = costLine(1.23, 1, 4, env, enabled, dir);
+    assert.match(line, /\$ 1\.23/);
+    assert.doesNotMatch(line, /OR |A\$/);
+    assert.equal(fs.existsSync(record), false);
+  }
+  assert.doesNotMatch(costLine(0.009, 1, 4, {}, false), /\$ /);
 });

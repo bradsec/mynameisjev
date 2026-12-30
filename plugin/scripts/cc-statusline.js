@@ -289,7 +289,7 @@ function runWrapped(input, data, state) {
     out = mutedGray(`mynameisjev: your status line command failed (${why})`);
   }
   if (state.statusLineJev) {
-    const jev = jevSegment(state, data.workspace?.project_dir || data.workspace?.current_dir || data.cwd, data.session_id);
+    const jev = jevSegment(state, projectConfig(data.workspace?.project_dir || data.workspace?.current_dir || data.cwd), data.session_id);
     if (jev) out = out ? `${out}\n${jev}` : jev;
   }
   process.stdout.write(out);
@@ -361,19 +361,35 @@ function flow(segments, width) {
 }
 
 // ── Jev router state (line 1) ─────────────────────────────────────────────────
-// Whether the router is on and its OpenRouter access works. "Works" comes from
-// the outcome of the router's last Jev call (state.lastCall), so rendering
-// never calls the API. Returns '' when the Jev state can't be read.
-// projectDir is checked for a .claude/mynameisjev.json override; the route
-// shown is session's own.
-function jevSegment(state, projectDir, session) {
-  if (!state) return '';
-  let project;
-  try {
-    project = require('./jev-state').readProjectConfig(projectDir);
-  } catch (_) {
-    return '';
+function projectConfig(dir) {
+  try { return require('./jev-state').readProjectConfig(dir); }
+  catch (_) { return undefined; }
+}
+
+function sessionCost(state, project, session, claude, sep) {
+  const usd = Number.isFinite(claude) ? claude : 0;
+  if (!state?.enabled || project === undefined || project?.error || project?.router === false || !process.env.OPENROUTER_API_KEY) {
+    return { costPart: usd >= 0.01 ? `${cyan(bold('$'))} ${white(usd.toFixed(2))}` : '' };
   }
+  const or = require('./jev-openrouter');
+  const currency = state.statusLineCurrency;
+  let cache;
+  try {
+    cache = or.readCache(session);
+    if (cache) or.refreshInBackgroundIfStale(cache, currency);
+  } catch (_) { /* Show Claude's share even when the cache is unavailable. */ }
+  const { balance, spend, rates } = cache || {};
+  const costPart = or.money(usd + (spend ?? 0), currency, rates, true);
+  if (!Number.isFinite(balance)) return { costPart };
+  const color = balance < 1 ? red : balance < 5 ? amber : white;
+  const left = color(or.money(balance, currency, rates));
+  const fullCost = cyan(bold('OR')) + ' ' + left + ' left' + (costPart ? sep + costPart + ' session' : '');
+  return { costPart, fullCost };
+}
+
+// Show router state for this project and session using the last Jev call for access status.
+function jevSegment(state, project, session) {
+  if (!state || project === undefined) return '';
   const label = cyan(bold('JEV'));
   if (!state.enabled) return `${label} ${mutedGray('off')}`;
   if (project && project.error) return `${label} ${red('project config error')}`;
@@ -710,13 +726,6 @@ process.stdin.on('end', () => {
       }
     }
 
-    // ── Cost (session) ─────────────────────────────────────────────────────
-    let costPart = '';
-    const costUsd = data.cost?.total_cost_usd;
-    if (typeof costUsd === 'number' && costUsd > 0) {
-      costPart = `${cyan(bold('$'))} ${white(costUsd.toFixed(2))}`;
-    }
-
     // ── Cache hit rate ─────────────────────────────────────────────────────
     // Session-wide when prompt_cache is present, else the per-turn estimate.
     const hitRate = cacheHitRate(data);
@@ -848,7 +857,9 @@ process.stdin.on('end', () => {
           .join(dotSep)
       : null;
 
-    const jevPart = jevSegment(state, data.workspace?.project_dir || dir, session) || null;
+    const config = projectConfig(data.workspace?.project_dir || dir);
+    const jevPart = jevSegment(state, config, session) || null;
+    const { costPart, fullCost = costPart } = sessionCost(state, config, session, data.cost?.total_cost_usd, dotSep);
     const line1For = ({ account, bars, resets }) => {
       const leftParts = [account ? acctPart : null, softBlue(model) + effort, jevPart]
         .filter(Boolean).join(sep);
@@ -879,11 +890,11 @@ process.stdin.on('end', () => {
     if (line1 !== null) {
       // Line 2: dir + remote · git · tokens · cost · cache; when that doesn't
       // fit, the repo name replaces dir + remote, then the line wraps.
-      const line2For = (withRemote) => {
+      const line2For = (withRemote, cost = costPart) => {
         const dirPart = withRemote ? white(dirname) + (remoteLabel ? dotSep + mutedGray(remoteLabel) : '') : white(project);
-        return [dirPart, gitPart, prPart, tokenPart, costPart, cachePart].filter(Boolean).join(dotSep);
+        return [dirPart, gitPart, prPart, tokenPart, cost, cachePart].filter(Boolean).join(dotSep);
       };
-      const line2 = fitLine([line2For(true), line2For(false)]);
+      const line2 = fitLine([line2For(true, fullCost), line2For(true), line2For(false)]);
       const fit = (parts) => (COLS ? flow(parts, COLS) : [parts.filter(Boolean).join(dotSep)]);
       rows = [
         line1,
@@ -927,6 +938,7 @@ process.stdin.on('end', () => {
         row([usage(0, true, true), usage(0, true, false), usage(0, false, false)]),
         row([codex(0, true), codex(0, false)]),
         row([
+          [name, softBlue(model) + effort, jevPart, gitShort, prPart, fullCost],
           [name, softBlue(model) + effort, jevPart, gitShort, prPart, costPart],
           [name, softBlue(model) + effort, jevShort, gitShort, costPart],
           [name, softBlue(model), jevShort, gitShort, costPart],

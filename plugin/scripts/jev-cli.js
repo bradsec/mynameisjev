@@ -558,6 +558,18 @@ async function updateCommand([arg]) {
 // The previous setting is also kept in a file next to settings.json, so
 // `uninstall` can restore it after the data directory is gone.
 async function statuslineCommand([arg, flag]) {
+  if (arg === 'currency') {
+    if (flag !== undefined) {
+      const { currencies } = require('./jev-openrouter');
+      const code = flag.toUpperCase();
+      if (!currencies.includes(code)) throw new Error('Choose a currency from ' + currencies.join(', '));
+      state.statusLineCurrency = code;
+      saveSettings();
+    }
+    console.log(`Status line currency: ${state.statusLineCurrency}`);
+    return;
+  }
+  const usage = 'usage: /mynameisjev:statusline [install | wrap [--with-jev] | uninstall | currency [CODE]]';
   // Seconds between timed re-renders of Jev's own status line.
   const refreshInterval = 60;
   const settingsPath = path.join(st.claudeDir, 'settings.json');
@@ -577,7 +589,7 @@ async function statuslineCommand([arg, flag]) {
   const previous = installed ? savedPrevious(backupPath) : current;
 
   if (flag && !(arg === 'wrap' && flag === '--with-jev')) {
-    throw new Error('usage: /mynameisjev:statusline [install | wrap [--with-jev] | uninstall]');
+    throw new Error(usage);
   }
   if (arg === 'install' || arg === 'wrap') {
     if (arg === 'wrap' && !(previous && typeof previous.command === 'string' && previous.command.trim())) {
@@ -621,12 +633,12 @@ async function statuslineCommand([arg, flag]) {
       console.log('Status line removed; the previous one is restored.');
     }
   } else if (arg) {
-    throw new Error('usage: /mynameisjev:statusline [install | wrap [--with-jev] | uninstall]');
+    throw new Error(usage);
   } else {
     const mode = !installed ? 'not installed'
       : state.statusLineMode === 'wrap' ? `installed, wrapping your own (${(previous || {}).command})${state.statusLineJev ? ' with the JEV segment' : ''}`
         : 'installed';
-    console.log(`Status line: ${mode}. usage: /mynameisjev:statusline [install | wrap [--with-jev] | uninstall]`);
+    console.log(`Status line: ${mode}. ${usage}`);
   }
   statusLineOverrideWarnings().forEach((w) => console.log(w));
 }

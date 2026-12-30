@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.5.0
+
+- Jev's status line combines Claude Code's estimated cost and OpenRouter
+  key spend into one session amount, with the OpenRouter balance when space
+  permits. Amounts use two decimals and session totals below 0.01 stay hidden.
+  Set the display currency with `/mynameisjev:statusline currency EUR`
+  (default AUD).
+
 ## 0.4.2
 
 - A hung `codex plugin list` no longer holds up `/mynameisjev:update` for two

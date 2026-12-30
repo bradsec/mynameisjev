@@ -229,6 +229,7 @@ const DEFAULT_STATE = {
   // Daily update check (`/mynameisjev:update on`).
   updates: false,
   updatesNoticeAt: null,
+  statusLineCurrency: 'AUD',
   // statusLine setting replaced by `/mynameisjev:statusline install`.
   previousStatusLine: null,
   // 'wrap': the status line records Jev's data but prints previousStatusLine's

@@ -79,6 +79,25 @@ stay current while the session is idle. The status line also records your Claude
 cache state, which the router needs for its limit-aware features and the
 cold-cache guard; without it those stay quiet.
 
+With the router on and an OpenRouter key set, Jev shows
+`OR A$7.36 left · A$4.10 session` when space permits. The balance is the
+lower of the account balance and the key's remaining cap, or whichever
+OpenRouter reports. With less space, only the amount stays visible.
+
+The session amount adds Claude Code's cost estimate at API prices to
+OpenRouter spend since the first successful refresh for this session.
+Claude's estimate is not a charge on subscription plans. OpenRouter spend
+includes all activity on the same key, even from other sessions and apps.
+Codex usage is excluded. Missing amounts count as zero. Resuming keeps
+the OpenRouter baseline for up to 30 days of inactivity.
+
+`/mynameisjev:statusline currency` shows the currency (default AUD).
+Use `/mynameisjev:statusline currency EUR` to change it. Jev uses the last
+saved rate or shows US$ until a rate is available. All currencies use two
+decimals. Jev hides session totals below 0.01 in the displayed currency
+before rounding. Without an active router or key, Jev shows only Claude's
+estimate in USD.
+
 To keep a status line of your own, wrap it instead:
 
 ```text
@@ -261,7 +280,7 @@ lists this session's jobs on demand.
 | `/mynameisjev:codex access` | Show write access or set `full` (no sandbox or approvals) or `sandbox` (default) for all projects |
 | `/mynameisjev:prefer` | `codex` routes this session's work to Codex first at any Claude usage; `claude` (default) goes back; `--default` sets new sessions |
 | `/mynameisjev:review` | `on` (default) or `off`: Claude reviews Codex's work and makes small fixes itself, in this session; `--default` sets new sessions |
-| `/mynameisjev:statusline` | `install` Jev's status line, `wrap [--with-jev]` your own, or `uninstall` |
+| `/mynameisjev:statusline` | `install` Jev's status line, `wrap [--with-jev]` your own, `uninstall`, or `currency [CODE]` to show or set the currency |
 | `/mynameisjev:sync` | Opt-in, see below |
 | `/mynameisjev:style` | Opt-in, see below |
 | `/mynameisjev:transfer` | Opt-in, see below |
