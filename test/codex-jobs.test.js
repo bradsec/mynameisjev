@@ -1,3 +1,4 @@
+delete process.env.OPENROUTER_API_KEY;
 const test = require('node:test');
 const assert = require('node:assert');
 const fs = require('fs');

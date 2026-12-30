@@ -1,3 +1,4 @@
+delete process.env.OPENROUTER_API_KEY;
 // Runs /mynameisjev:statusline through the CLI against a throwaway config.
 const test = require('node:test');
 const assert = require('node:assert');
@@ -124,4 +125,13 @@ test('install keeps the full path when home is only a text prefix of it', { skip
   const env = { ...process.env, CLAUDE_CONFIG_DIR: claudeDir, CODEX_HOME: path.join(tmp, 'codex'), CLAUDE_PROJECT_DIR: project, HOME: home, USERPROFILE: home };
   execFileSync(process.execPath, [cli, 'statusline', 'install'], { env, cwd: project });
   assert.strictEqual(settings().statusLine.command, `node "${path.join(claudeDir, 'mynameisjev', 'statusline.js')}"`);
+});
+
+test('currency defaults to AUD, persists uppercase and rejects unsupported codes', () => {
+  reset();
+  assert.match(run('currency'), /AUD/);
+  assert.match(run('currency', 'eur'), /EUR/);
+  assert.match(run('currency'), /EUR/);
+  assert.match(run('currency', 'XYZ'), /Error:.*USD.*AUD.*ZAR/);
+  assert.match(run('currency'), /EUR/);
 });

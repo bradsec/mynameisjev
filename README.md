@@ -124,6 +124,12 @@ See [Codex write access and background jobs](docs/reference.md#full-access-for-c
 
 ## Privacy
 
+- Jev's own status line (outside wrap mode) checks OpenRouter's `/api/v1/key`
+  and `/api/v1/credits` with your key at most once a minute while the router
+  is enabled and a key is set. It caches USD figures and a short key
+  fingerprint locally. For non-USD display, Jev requests USD exchange rates
+  from Frankfurter daily, without sending a key or user data. After a
+  failed request, Jev waits an hour before trying again.
 - Jev receives up to 1,000 characters of your instruction text. Code blocks,
   runs of eight or more non-empty lines beyond their first three, emails,
   URLs, IP addresses, phone numbers and full paths are replaced with
